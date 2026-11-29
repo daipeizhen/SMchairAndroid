@@ -1,0 +1,47 @@
+name: Smart Chair Android Build
+
+on:
+  push:
+    branches:
+      - zhen
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.41.4'
+          channel: stable
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build Android APK
+        run: |
+          flutter build apk --release \
+            --build-number=$((10000 + $GITHUB_RUN_NUMBER)) \
+            --dart-define=API_BASE_URL=https://sandbar-badass-subfloor.ngrok-free.dev
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: smartchair-android-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
+          retention-days: 30
