@@ -26,6 +26,21 @@ void main() {
     );
   });
 
+  testWidgets('login page exposes chair selection before authentication', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: AuthPage(initialMode: AuthMode.login)),
+    );
+    await tester.pump();
+
+    expect(find.text('尚未選擇椅子'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '選擇椅子'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   // 驗證忘記密碼請求的有效與欄位缺漏情況。
   test('forgot password step 1 requires username and email', () {
     final validPayload = ApiService.forgotPasswordRequestPayload(
@@ -129,6 +144,92 @@ void main() {
 
     expect(find.text('今日報表'), findsNothing);
     expect(find.textContaining('今日總坐著時間'), findsNothing);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    chairController.dispose();
+    wellnessController.dispose();
+  });
+
+  testWidgets('posture distribution fits a narrow screen without overflow', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    final chairController = ChairSyncController();
+    final wellnessController = WellnessController();
+    chairController.postureHistory.addAll([
+      {'code': 'normal', 'label': '標準坐姿', 'score': 90, 'isGood': true},
+      {'code': 'left', 'label': '身體左傾', 'score': 60, 'isGood': false},
+      {'code': 'recline', 'label': '過度後仰', 'score': 55, 'isGood': false},
+      {'code': 'forward', 'label': '頭部前傾', 'score': 50, 'isGood': false},
+    ]);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DashboardPage(
+            controller: chairController,
+            isLoggedIn: false,
+            wellnessController: wellnessController,
+            onOpenAi: () {},
+            onOpenGarden: () {},
+            onOpenSettings: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('最近姿勢紀錄分布'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
+    chairController.dispose();
+    wellnessController.dispose();
+  });
+
+  testWidgets('auto-checkout prompts are batched and rate limited', (
+    tester,
+  ) async {
+    final chairController = ChairSyncController();
+    final wellnessController = WellnessController();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: DashboardPage(
+            controller: chairController,
+            isLoggedIn: false,
+            wellnessController: wellnessController,
+            onOpenAi: () {},
+            onOpenGarden: () {},
+            onOpenSettings: () {},
+          ),
+        ),
+      ),
+    );
+
+    chairController.notifications.addAll([
+      {'id': 'checkout-1', 'kind': 'auto_checkout'},
+      {'id': 'checkout-2', 'kind': 'auto_checkout'},
+    ]);
+    chairController.notifyListeners();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('椅子已自動離座'), findsOneWidget);
+
+    await tester.tap(find.text('稍後'));
+    await tester.pump(const Duration(milliseconds: 300));
+    chairController.notifications.add({
+      'id': 'checkout-3',
+      'kind': 'auto_checkout',
+    });
+    chairController.notifyListeners();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('椅子已自動離座'), findsNothing);
 
     await tester.pumpWidget(const SizedBox.shrink());
     chairController.dispose();

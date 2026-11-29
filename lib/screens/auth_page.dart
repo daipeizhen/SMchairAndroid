@@ -556,10 +556,37 @@ class _AuthPageState extends State<AuthPage> {
                                 color: Color(0xFF2563EB),
                               ),
                               const SizedBox(width: 10),
-                              const Expanded(
+                              Expanded(
                                 child: Text(
-                                  '登入後選擇線上座椅以開始監測',
-                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                  _selectedChairId == null
+                                      ? '尚未選擇椅子'
+                                      : '目前椅子：$_selectedChairId',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              OutlinedButton.icon(
+                                onPressed: _isSubmitting || _isLoadingChairs
+                                    ? null
+                                    : () => _chooseChair(),
+                                icon: _isLoadingChairs
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      )
+                                    : const Icon(Icons.swap_horiz_rounded),
+                                label: Text(
+                                  _isLoadingChairs
+                                      ? '載入中'
+                                      : _selectedChairId == null
+                                      ? '選擇椅子'
+                                      : '更換椅子',
                                 ),
                               ),
                             ],

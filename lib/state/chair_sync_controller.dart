@@ -19,6 +19,7 @@ class ChairSyncController extends ChangeNotifier {
   bool _lastPostureWasSedentary = false;
   final Set<String> _knownNotificationIds = {};
   bool _notificationHistoryLoaded = false;
+  DateTime? _lastAutoCheckoutPromptAt;
 
   Timer? _syncTimer;
   ChairBattery? chairBattery;
@@ -107,7 +108,21 @@ class ChairSyncController extends ChangeNotifier {
     postureHistory.clear();
     _knownNotificationIds.clear();
     _notificationHistoryLoaded = false;
+    _lastAutoCheckoutPromptAt = null;
     notifyListeners();
+  }
+
+  /// 最多每 15 分鐘允許顯示一次自動離座彈窗。
+  bool tryAcquireAutoCheckoutPrompt() {
+    final now = DateTime.now();
+    final lastPromptAt = _lastAutoCheckoutPromptAt;
+    if (lastPromptAt != null &&
+        now.isBefore(lastPromptAt.add(const Duration(minutes: 15)))) {
+      return false;
+    }
+
+    _lastAutoCheckoutPromptAt = now;
+    return true;
   }
 
   /// 尚未開始計時時，建立新的入座使用時段。

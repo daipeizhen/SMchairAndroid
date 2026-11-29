@@ -74,6 +74,11 @@ class _DashboardPageState extends State<DashboardPage> {
     };
     widget.controller.addListener(_controllerListener);
     widget.wellnessController.addListener(_controllerListener);
+    for (final item in widget.controller.notifications) {
+      if (item['kind']?.toString() != 'auto_checkout') continue;
+      final id = item['id']?.toString();
+      if (id != null && id.isNotEmpty) _promptedAutoCheckoutIds.add(id);
+    }
     _pageTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
@@ -175,14 +180,18 @@ class _DashboardPageState extends State<DashboardPage> {
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      var hasUnpromptedAutoCheckout = false;
       for (final item in widget.controller.notifications.reversed) {
         if (item['kind']?.toString() != 'auto_checkout') continue;
         final id = item['id']?.toString();
         if (id == null || id.isEmpty) continue;
         if (_promptedAutoCheckoutIds.add(id)) {
-          _promptRecheckIn();
-          break;
+          hasUnpromptedAutoCheckout = true;
         }
+      }
+      if (hasUnpromptedAutoCheckout &&
+          widget.controller.tryAcquireAutoCheckoutPrompt()) {
+        _promptRecheckIn();
       }
     });
   }
@@ -641,113 +650,132 @@ class _DashboardPageState extends State<DashboardPage> {
       );
     }
 
-    return SizedBox(
-      height: 220,
-      child: Row(
-        children: [
-          Expanded(
-            flex: 5,
-            child: PieChart(
-              PieChartData(
-                centerSpaceRadius: 38,
-                sectionsSpace: 2,
-                centerSpaceColor: Colors.white,
-                sections: postureCounts.entries
-                    .where((entry) => entry.value > 0)
-                    .map(
-                      (entry) => PieChartSectionData(
-                        value: entry.value.toDouble(),
-                        title: '${((entry.value / total) * 100).round()}%',
-                        color: ApiService.postureColor(entry.key),
-                        radius: 54,
-                        titleStyle: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                    )
-                    .toList(),
-              ),
-            ),
+    final entries = postureCounts.entries
+        .where((entry) => entry.value > 0)
+        .toList();
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 560;
+        final chart = PieChart(
+          PieChartData(
+            centerSpaceRadius: compact ? 46 : 38,
+            sectionsSpace: 2,
+            centerSpaceColor: Colors.white,
+            sections: entries
+                .map(
+                  (entry) => PieChartSectionData(
+                    value: entry.value.toDouble(),
+                    title: entry.value / total >= 0.08
+                        ? '${((entry.value / total) * 100).round()}%'
+                        : '',
+                    color: ApiService.postureColor(entry.key),
+                    radius: compact ? 68 : 54,
+                    titleStyle: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w900,
+                    ),
+                  ),
+                )
+                .toList(),
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            flex: 6,
-            child: ListView(
-              physics: const NeverScrollableScrollPhysics(),
-              children: postureCounts.entries
-                  .where((entry) => entry.value > 0)
-                  .map(
-                    (entry) => Padding(
-                      padding: const EdgeInsets.only(bottom: 7),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 7,
-                        ),
-                        decoration: BoxDecoration(
-                          color: ApiService.postureColor(
-                            entry.key,
-                          ).withValues(alpha: 0.08),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: ApiService.postureColor(
-                              entry.key,
-                            ).withValues(alpha: 0.22),
+        );
+        final legendItems = entries
+            .map(
+              (entry) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: ApiService.postureColor(
+                      entry.key,
+                    ).withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: ApiService.postureColor(
+                        entry.key,
+                      ).withValues(alpha: 0.22),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(
+                        _postureIcon(entry.key),
+                        color: ApiService.postureColor(entry.key),
+                        size: 20,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          postureLabels[entry.key] ??
+                              ApiService.toDisplayName(entry.key),
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF1E293B),
                           ),
                         ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              _postureIcon(entry.key),
-                              color: ApiService.postureColor(entry.key),
-                              size: 19,
-                            ),
-                            const SizedBox(width: 7),
-                            Expanded(
-                              child: Text(
-                                postureLabels[entry.key] ??
-                                    ApiService.toDisplayName(entry.key),
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w900,
-                                  color: Color(0xFF1E293B),
-                                ),
-                              ),
-                            ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                Text(
-                                  '${entry.value} 次',
-                                  style: const TextStyle(
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w900,
-                                    color: Color(0xFF0F172A),
-                                  ),
-                                ),
-                                Text(
-                                  _postureStatus(entry.key),
-                                  style: TextStyle(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w800,
-                                    color: ApiService.postureColor(entry.key),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
                       ),
-                    ),
-                  )
-                  .toList(),
-            ),
+                      const SizedBox(width: 8),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '${entry.value} 次',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w900,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          Text(
+                            _postureStatus(entry.key),
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w800,
+                              color: ApiService.postureColor(entry.key),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+            .toList();
+
+        if (compact) {
+          return Column(
+            children: [
+              SizedBox(height: 220, child: chart),
+              const SizedBox(height: 12),
+              ...legendItems,
+            ],
+          );
+        }
+
+        return SizedBox(
+          height: 240,
+          child: Row(
+            children: [
+              Expanded(flex: 5, child: chart),
+              const SizedBox(width: 16),
+              Expanded(
+                flex: 6,
+                child: ListView(
+                  padding: EdgeInsets.zero,
+                  children: legendItems,
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
