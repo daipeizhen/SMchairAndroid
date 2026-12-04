@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:smart_chair_app/main.dart';
+import 'package:smart_chair_app/screens/ai_advice_page.dart';
 import 'package:smart_chair_app/screens/auth_page.dart';
 import 'package:smart_chair_app/screens/dashboard.dart';
 import 'package:smart_chair_app/services/api_service.dart';
@@ -26,6 +28,51 @@ void main() {
     );
   });
 
+  test('logout clears the saved chair so it must be selected again', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth_token': 'test-token',
+      'user_email': 'user@example.com',
+      'last_chair_device_id': 'chair-1',
+    });
+
+    await ApiService.logout();
+
+    expect(await ApiService.getToken(), isNull);
+    expect(await ApiService.getUserEmail(), isNull);
+    expect(await ApiService.getSavedChairId(), isNull);
+  });
+
+  test('posture display labels map to the matching AI posture code', () {
+    expect(ApiService.toPostureCode('過度後仰'), 'recline');
+    expect(ApiService.toPostureCode('身體前傾'), 'forward');
+    expect(ApiService.toPostureCode('姿勢正常'), 'normal');
+    expect(ApiService.toPostureCode('尚未同步'), isNull);
+  });
+
+  testWidgets('AI advice hides the recommended stretches section when empty', (
+    tester,
+  ) async {
+    final chairController = ChairSyncController();
+    final wellnessController = WellnessController();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: AiAdvicePage(
+          controller: chairController,
+          isLoggedIn: false,
+          wellnessController: wellnessController,
+        ),
+      ),
+    );
+
+    expect(find.text('推薦伸展影片'), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    chairController.dispose();
+    wellnessController.dispose();
+  });
+
   testWidgets('login page exposes chair selection before authentication', (
     tester,
   ) async {
@@ -39,6 +86,28 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('login chair row wraps long IDs without hiding its button', (
+    tester,
+  ) async {
+    const chairId = 'chair-device-12345678901234567890';
+    SharedPreferences.setMockInitialValues({'last_chair_device_id': chairId});
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+
+    await tester.pumpWidget(
+      const MaterialApp(home: AuthPage(initialMode: AuthMode.login)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('目前椅子：$chairId'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, '更換椅子'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    tester.view.resetPhysicalSize();
+    tester.view.resetDevicePixelRatio();
   });
 
   // 驗證忘記密碼請求的有效與欄位缺漏情況。

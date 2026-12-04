@@ -242,14 +242,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
     // 由控制器依後端輪詢同步資料，畫面跟著控制器狀態更新
     await widget.controller.refreshFromServer();
-    if (mounted) {
-      final message = widget.controller.postureCode.isNotEmpty
-          ? '已同步最新姿勢資料'
-          : '目前沒有後端資料，顯示無人就坐';
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(message)));
-    }
     if (mounted) setState(() => _isLoading = false);
   }
 

@@ -267,8 +267,10 @@ class ChairSyncController extends ChangeNotifier {
   /// 將後端不同格式的姿勢欄位轉為控制器狀態並更新計時資訊。
   void _applyPosturePayload(Map<String, dynamic> payload) {
     final source = _postureSource(payload);
-    final code = _postureCodeFrom(source);
     final backendDisplay = source['posture_display']?.toString().trim();
+    final code =
+        ApiService.toPostureCode(backendDisplay ?? '') ??
+        _postureCodeFrom(source);
     final displayName = backendDisplay?.isNotEmpty == true
         ? backendDisplay!
         : code.isEmpty

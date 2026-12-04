@@ -122,9 +122,10 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
         });
         widget.wellnessController.setAiAdviceTasks(const []);
       }
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('AiAdvicePage._requestAgentAdvice error: $error\n$stackTrace');
       if (!mounted) return;
-      messenger.showSnackBar(const SnackBar(content: Text('取得 AI 建議時發生錯誤。')));
+      messenger.showSnackBar(SnackBar(content: Text('取得 AI 建議時發生錯誤：$error')));
       setState(() {
         _adviceVisible = false;
         _advice = '按下「取得 AI 建議」以查看 AI 建議。';

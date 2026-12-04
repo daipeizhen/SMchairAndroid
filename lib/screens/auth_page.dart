@@ -549,44 +549,56 @@ class _AuthPageState extends State<AuthPage> {
                             borderRadius: BorderRadius.circular(14),
                             border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
-                          child: Row(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const Icon(
-                                Icons.event_seat_rounded,
-                                color: Color(0xFF2563EB),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Text(
-                                  _selectedChairId == null
-                                      ? '尚未選擇椅子'
-                                      : '目前椅子：$_selectedChairId',
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.w700,
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 2),
+                                    child: Icon(
+                                      Icons.event_seat_rounded,
+                                      color: Color(0xFF2563EB),
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Text(
+                                      _selectedChairId == null
+                                          ? '尚未選擇椅子'
+                                          : '目前椅子：$_selectedChairId',
+                                      softWrap: true,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
-                              const SizedBox(width: 8),
-                              OutlinedButton.icon(
-                                onPressed: _isSubmitting || _isLoadingChairs
-                                    ? null
-                                    : () => _chooseChair(),
-                                icon: _isLoadingChairs
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      )
-                                    : const Icon(Icons.swap_horiz_rounded),
-                                label: Text(
-                                  _isLoadingChairs
-                                      ? '載入中'
-                                      : _selectedChairId == null
-                                      ? '選擇椅子'
-                                      : '更換椅子',
+                              const SizedBox(height: 8),
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: OutlinedButton.icon(
+                                  onPressed: _isSubmitting || _isLoadingChairs
+                                      ? null
+                                      : () => _chooseChair(),
+                                  icon: _isLoadingChairs
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Icon(Icons.swap_horiz_rounded),
+                                  label: Text(
+                                    _isLoadingChairs
+                                        ? '載入中'
+                                        : _selectedChairId == null
+                                        ? '選擇椅子'
+                                        : '更換椅子',
+                                  ),
                                 ),
                               ),
                             ],

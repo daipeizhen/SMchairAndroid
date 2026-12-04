@@ -98,6 +98,23 @@ class ApiService {
   /// 將後端姿勢代碼轉成介面使用的中文名稱。
   static String toDisplayName(String code) => _displayNames[code] ?? code;
 
+  /// 將介面顯示的姿勢名稱轉回標準姿勢代碼。
+  static String? toPostureCode(String value) {
+    final normalized = value.trim().toLowerCase();
+    if (_displayNames.containsKey(normalized)) return normalized;
+    for (final entry in _displayNames.entries) {
+      if (entry.value.toLowerCase() == normalized) return entry.key;
+    }
+    return switch (normalized) {
+      '身體前傾' || '頭部前傾（鳥龜頭）' => 'forward',
+      '左側傾斜' => 'left',
+      '右側傾斜' => 'right',
+      '後仰過多' => 'recline',
+      '久坐過久' => 'sedentary',
+      _ => null,
+    };
+  }
+
   /// 依標準姿勢代碼取得介面顯示分數。
   static int toScore(String code) => _scores[code] ?? 70;
 
@@ -167,11 +184,12 @@ class ApiService {
     await prefs.setString('user_email', email);
   }
 
-  /// 清除本機登入資料，但保留已選取的座椅。
+  /// 清除本機登入資料與座椅選擇，讓下次登入重新選擇座椅。
   static Future<void> logout() async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('auth_token');
     await prefs.remove('user_email');
+    await prefs.remove('last_chair_device_id');
   }
 
   /// 取得此裝置上次選取的座椅 ID。
@@ -598,7 +616,7 @@ class ApiService {
         if (resultRes.statusCode == 200 && status == 'done') {
           return (
             success: true,
-            advice: (data?['advice'] as String?)?.trim() ?? '',
+            advice: data?['advice']?.toString().trim() ?? '',
             message: '取得 AI 建議成功',
             postureDisplay: data?['posture_display']?.toString(),
             posture: data?['posture']?.toString(),
@@ -650,11 +668,12 @@ class ApiService {
         posture: null,
         recommendedExercises: const <Map<String, dynamic>>[],
       );
-    } catch (_) {
+    } catch (error, stackTrace) {
+      debugPrint('ApiService.getAdvice error: $error\n$stackTrace');
       return (
         success: false,
         advice: '',
-        message: '網路錯誤，無法取得 AI 建議。',
+        message: '取得 AI 建議失敗：$error',
         postureDisplay: null,
         posture: null,
         recommendedExercises: const <Map<String, dynamic>>[],
