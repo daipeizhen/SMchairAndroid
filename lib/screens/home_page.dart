@@ -27,6 +27,7 @@ class HomePage extends StatefulWidget {
 /// 管理帳號生命週期、頁面選擇與主要導覽。
 class _HomePageState extends State<HomePage> {
   int currentIndex = 0;
+  bool _hasOpenedAi = false;
   bool _isLoggedIn = false;
   String? _userEmail;
   int _authRefreshVersion = 0;
@@ -58,6 +59,7 @@ class _HomePageState extends State<HomePage> {
         _userEmail = email;
         if (!loggedIn) {
           currentIndex = 0;
+          _hasOpenedAi = false;
         }
       });
 
@@ -72,6 +74,13 @@ class _HomePageState extends State<HomePage> {
     if (refreshVersion == _authRefreshVersion) {
       await widget.wellnessController.initialize(email);
     }
+  }
+
+  void _selectPage(int index) {
+    setState(() {
+      currentIndex = index;
+      if (index == 1) _hasOpenedAi = true;
+    });
   }
 
   /// 使用應用程式共用的訊息列顯示簡短狀態提示。
@@ -169,8 +178,8 @@ class _HomePageState extends State<HomePage> {
         controller: widget.chairSyncController,
         isLoggedIn: _isLoggedIn,
         wellnessController: widget.wellnessController,
-        onOpenAi: () => setState(() => currentIndex = 1),
-        onOpenGarden: () => setState(() => currentIndex = 2),
+        onOpenAi: () => _selectPage(1),
+        onOpenGarden: () => _selectPage(2),
         onOpenSettings: _openSettings,
       ),
       AiAdvicePage(
@@ -224,14 +233,28 @@ class _HomePageState extends State<HomePage> {
                   ],
                 ),
               ),
-              Expanded(child: pages[currentIndex]),
+              Expanded(
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    if (currentIndex != 1) pages[currentIndex],
+                    if (_hasOpenedAi)
+                      Visibility(
+                        key: const ValueKey('ai-advice-tab'),
+                        visible: currentIndex == 1,
+                        maintainState: true,
+                        child: pages[1],
+                      ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: currentIndex,
-        onDestinationSelected: (index) => setState(() => currentIndex = index),
+        onDestinationSelected: _selectPage,
         backgroundColor: Colors.white,
         elevation: 8,
         height: 72,

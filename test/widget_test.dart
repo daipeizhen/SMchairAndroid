@@ -1,11 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:smart_chair_app/main.dart';
 import 'package:smart_chair_app/screens/ai_advice_page.dart';
 import 'package:smart_chair_app/screens/auth_page.dart';
 import 'package:smart_chair_app/screens/dashboard.dart';
+import 'package:smart_chair_app/screens/home_page.dart';
 import 'package:smart_chair_app/services/api_service.dart';
 import 'package:smart_chair_app/state/chair_sync_controller.dart';
 import 'package:smart_chair_app/state/wellness_controller.dart';
@@ -69,6 +74,92 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(const SizedBox.shrink());
+    chairController.dispose();
+    wellnessController.dispose();
+  });
+
+  testWidgets('AI advice finishes offscreen and stays until requested again', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      'auth_token': 'test-token',
+      'user_email': 'user@example.com',
+    });
+    final chairController = ChairSyncController()..postureCode = 'normal';
+    final wellnessController = WellnessController();
+    final firstResult = Completer<http.Response>();
+    final nextResult = Completer<http.Response>();
+    var submittedJobs = 0;
+    final client = MockClient((request) async {
+      final path = request.url.path;
+      if (request.method == 'POST' && path.endsWith('/agent/jobs')) {
+        return http.Response('{"job_id":"${++submittedJobs}"}', 202);
+      }
+      if (path.endsWith('/agent/jobs/1')) return firstResult.future;
+      if (path.endsWith('/agent/jobs/2')) return nextResult.future;
+      return http.Response('{}', 404);
+    });
+
+    await http.runWithClient(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: HomePage(
+            chairSyncController: chairController,
+            wellnessController: wellnessController,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final adviceTab = find.widgetWithText(NavigationDestination, 'AI 建議');
+      final notificationTab = find.widgetWithText(NavigationDestination, '通知');
+      final requestButton = find.text('取得 AI 建議');
+      await tester.tap(adviceTab);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(requestButton);
+      await tester.tap(requestButton);
+      await tester.pump();
+      expect(submittedJobs, 1);
+
+      await tester.tap(notificationTab);
+      await tester.pump();
+      firstResult.complete(
+        http.Response(
+          '{"status":"done","advice":"第一份建議"}',
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('第一份建議'), findsNothing);
+
+      for (var visit = 0; visit < 2; visit++) {
+        await tester.tap(adviceTab);
+        await tester.pumpAndSettle();
+        expect(find.text('第一份建議'), findsOneWidget);
+        if (visit == 0) {
+          await tester.tap(notificationTab);
+          await tester.pumpAndSettle();
+        }
+      }
+      expect(submittedJobs, 1);
+
+      await tester.ensureVisible(requestButton);
+      await tester.tap(requestButton);
+      await tester.pump();
+      expect(submittedJobs, 2);
+      expect(find.text('第一份建議'), findsNothing);
+      nextResult.complete(
+        http.Response(
+          '{"status":"done","advice":"第二份建議"}',
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('第二份建議'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    }, () => client);
     chairController.dispose();
     wellnessController.dispose();
   });
