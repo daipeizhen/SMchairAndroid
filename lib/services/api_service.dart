@@ -808,6 +808,7 @@ class ApiService {
   /// 取得目前登入使用者的姿勢提醒與週報通知。
   static Future<List<Map<String, dynamic>>> getNotificationHistory({
     int limit = 50,
+    String? kind,
   }) async {
     try {
       if (!await isLoggedIn()) {
@@ -817,7 +818,13 @@ class ApiService {
       Future<List<Map<String, dynamic>>> fetch(String path) async {
         final res = await http
             .get(
-              _buildApiUri(path, queryParameters: {'limit': '$limit'}),
+              _buildApiUri(
+                path,
+                queryParameters: {
+                  'limit': '$limit',
+                  'kind': ?kind,
+                },
+              ),
               headers: await _headers(auth: true),
             )
             .timeout(const Duration(seconds: 10));

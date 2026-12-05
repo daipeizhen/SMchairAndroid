@@ -161,6 +161,25 @@ class ChairSyncController extends ChangeNotifier {
     await _pullFromServer();
   }
 
+  /// 依後端回傳順序取得最近三份週報。
+  Future<List<Map<String, dynamic>>> loadWeeklyReports() async {
+    final reports = await ApiService.getNotificationHistory(
+      kind: 'weekly',
+      limit: 3,
+    );
+    return reports
+        .map(
+          (report) => <String, dynamic>{
+            'kind': 'weekly',
+            'title': '週報',
+            'time': _notificationTime(report),
+            'message': report['message']?.toString() ?? '',
+            'color': const Color(0xFF2563EB),
+          },
+        )
+        .toList();
+  }
+
   /// 停止定期 API 輪詢，但保留目前畫面上的狀態。
   void stopAutoSync() {
     _syncTimer?.cancel();

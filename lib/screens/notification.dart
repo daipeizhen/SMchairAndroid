@@ -21,6 +21,23 @@ class NotificationPage extends StatefulWidget {
 class _NotificationPageState extends State<NotificationPage> {
   String _selectedFilter = '提醒';
   static const _filterOptions = ['提醒', '周報'];
+  static const _weeklyHistoryEnabled = bool.fromEnvironment(
+    'WEEKLY_HISTORY_KIND_ENABLED',
+  );
+  Future<List<Map<String, dynamic>>>? _weeklyReports;
+
+  bool get _usesWeeklyHistory =>
+      _weeklyHistoryEnabled && _selectedFilter == '周報';
+
+  Future<void> _refresh() async {
+    if (!_usesWeeklyHistory) {
+      await widget.controller.refreshFromServer();
+      return;
+    }
+    final reports = widget.controller.loadWeeklyReports();
+    setState(() => _weeklyReports = reports);
+    await reports;
+  }
 
   /// 套用所選的週報或姿勢提醒篩選條件。
   bool _matchesFilter(Map<String, dynamic> item) {
@@ -77,18 +94,28 @@ class _NotificationPageState extends State<NotificationPage> {
   /// 建立篩選後的通知卡片，並提供下拉更新功能。
   @override
   Widget build(BuildContext context) {
+    return FutureBuilder<List<Map<String, dynamic>>>(
+      future: _weeklyReports,
+      builder: _buildNotifications,
+    );
+  }
+
+  Widget _buildNotifications(
+    BuildContext context,
+    AsyncSnapshot<List<Map<String, dynamic>>> weekly,
+  ) {
     return AnimatedBuilder(
       animation: Listenable.merge([
         widget.controller,
         widget.wellnessController,
       ]),
       builder: (context, _) {
-        final notifications = widget.controller.notifications
-            .where(_matchesFilter)
-            .toList();
+        final notifications = _usesWeeklyHistory
+            ? weekly.data ?? const <Map<String, dynamic>>[]
+            : widget.controller.notifications.where(_matchesFilter).toList();
 
         return RefreshIndicator(
-          onRefresh: widget.controller.refreshFromServer,
+          onRefresh: _refresh,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
@@ -133,7 +160,7 @@ class _NotificationPageState extends State<NotificationPage> {
                       alignment: Alignment.centerRight,
                       child: OutlinedButton.icon(
                         onPressed: () async {
-                          await widget.controller.refreshFromServer();
+                          await _refresh();
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
                               const SnackBar(content: Text("已從後端重新同步通知")),
@@ -166,6 +193,10 @@ class _NotificationPageState extends State<NotificationPage> {
                         selected: selected,
                         onSelected: (_) => setState(() {
                           _selectedFilter = filter;
+                          if (_usesWeeklyHistory) {
+                            _weeklyReports = widget.controller
+                                .loadWeeklyReports();
+                          }
                         }),
                         avatar: Icon(
                           filter == '提醒'
@@ -187,6 +218,15 @@ class _NotificationPageState extends State<NotificationPage> {
               ),
 
               const SizedBox(height: 12),
+
+              if (_selectedFilter == '周報' && notifications.isEmpty)
+                Center(
+                  child:
+                      _usesWeeklyHistory &&
+                          weekly.connectionState == ConnectionState.waiting
+                      ? const CircularProgressIndicator()
+                      : const Text('尚無週報'),
+                ),
 
               ...notifications.map((item) {
                 final color = item['color'] as Color;
