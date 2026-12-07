@@ -305,8 +305,8 @@ class ApiService {
     return [];
   }
 
-  /// 檢查使用者名稱是否已註冊。
-  static Future<bool> usernameExists(String username) async {
+  /// 檢查使用者名稱是否已註冊，無法確認時回傳 null。
+  static Future<bool?> usernameExists(String username) async {
     try {
       final res = await http
           .get(
@@ -323,9 +323,9 @@ class ApiService {
         final exists = data['exists'];
         if (exists is bool) return exists;
       }
-      return false;
+      return null;
     } catch (_) {
-      return false;
+      return null;
     }
   }
 
@@ -388,10 +388,12 @@ class ApiService {
         email: null,
         errorCode: errorCode,
       );
+    } on http.ClientException {
+      return (success: false, message: '請連網', email: null, errorCode: null);
     } on TimeoutException {
       return (
         success: false,
-        message: '連線逾時，請確認 ngrok 與後端服務是否正常',
+        message: '請連網',
         email: null,
         errorCode: null,
       );

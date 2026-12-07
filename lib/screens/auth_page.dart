@@ -186,14 +186,21 @@ class _AuthPageState extends State<AuthPage> {
 
   /// 驗證使用者名稱是否可用、送出帳號資料並處理結果。
   Future<void> _submit() async {
-    if (!_formKey.currentState!.validate()) return;
+    if (_isSubmitting || !_formKey.currentState!.validate()) return;
 
     final username = _usernameController.text.trim();
 
+    setState(() {
+      _isSubmitting = true;
+      _usernameServerError = '';
+      _passwordServerError = '';
+    });
+
+    final usernameExists = await ApiService.usernameExists(username);
+    if (!mounted) return;
+
     if (_mode == AuthMode.login) {
-      final usernameExists = await ApiService.usernameExists(username);
-      if (!usernameExists) {
-        if (!mounted) return;
+      if (usernameExists == false) {
         setState(() {
           _usernameServerError = '無此使用者名稱，請去註冊';
           _passwordServerError = '';
@@ -202,9 +209,7 @@ class _AuthPageState extends State<AuthPage> {
         return;
       }
     } else {
-      final usernameExists = await ApiService.usernameExists(username);
-      if (usernameExists) {
-        if (!mounted) return;
+      if (usernameExists == true) {
         setState(() {
           _usernameServerError = AuthPage.usernameValidationMessage(
             isRegisterMode: true,
@@ -216,12 +221,6 @@ class _AuthPageState extends State<AuthPage> {
         return;
       }
     }
-
-    setState(() {
-      _isSubmitting = true;
-      _usernameServerError = '';
-      _passwordServerError = '';
-    });
 
     final result = _mode == AuthMode.login
         ? await ApiService.login(username, _passwordController.text)
@@ -247,6 +246,11 @@ class _AuthPageState extends State<AuthPage> {
             : errorCode == 'INVALID_PASSWORD'
             ? _LoginErrorKind.password
             : _classifyLoginError(result.message);
+        if (authError == _LoginErrorKind.unknown) {
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(result.message)));
+        }
         setState(() {
           _usernameServerError = authError == _LoginErrorKind.username
               ? '無此使用者名稱，請去註冊'
