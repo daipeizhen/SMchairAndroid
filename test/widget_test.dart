@@ -16,6 +16,51 @@ import 'package:smart_chair_app/state/chair_sync_controller.dart';
 import 'package:smart_chair_app/state/wellness_controller.dart';
 
 void main() {
+  test('sync uses live occupancy and keeps previous posture in history', () async {
+    SharedPreferences.setMockInitialValues({'auth_token': 'test-token'});
+    final controller = ChairSyncController();
+    addTearDown(controller.dispose);
+    var chairStatus = '{"online":true,"occupied":true,"posture":"normal"}';
+    var statusCode = 200;
+    final client = MockClient((request) async {
+      if (request.url.path.endsWith('/posture/history')) {
+        return http.Response('[{"posture":"normal"}]', 200);
+      }
+      if (request.url.path.endsWith('/chair/status')) {
+        return http.Response(
+          chairStatus,
+          statusCode,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('[]', 200);
+    });
+
+    await http.runWithClient(() async {
+      await controller.refreshFromServer();
+      expect(controller.sessionOpenedAt, isNotNull);
+
+      chairStatus =
+          '{"online":true,"occupied":false,"latest":{"posture_display":"姿勢正常"}}';
+      await controller.refreshFromServer();
+      expect(controller.chairOnline, isTrue);
+      expect(controller.postureLabel, '無人就坐');
+      expect(controller.sessionOpenedAt, isNull);
+
+      chairStatus = '{"online":false,"occupied":true,"posture":"normal"}';
+      await controller.refreshFromServer();
+      expect(controller.chairOnline, isFalse);
+      expect(controller.postureLabel, '無人就坐');
+      expect(controller.sessionOpenedAt, isNull);
+      expect(controller.postureHistory.single['code'], 'normal');
+
+      statusCode = 503;
+      await controller.refreshFromServer();
+      expect(controller.postureLabel, '無人就坐');
+      expect(controller.sessionOpenedAt, isNull);
+    }, () => client);
+  });
+
   // 確認應用程式根元件可以建立初始畫面。
   testWidgets('App shell renders', (WidgetTester tester) async {
     await tester.pumpWidget(const SmartChairApp());
