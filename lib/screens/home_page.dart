@@ -149,6 +149,7 @@ class _HomePageState extends State<HomePage> {
         builder: (_) => Scaffold(
           appBar: AppBar(title: const Text('設定')),
           body: SettingPage(
+            chairSyncController: widget.chairSyncController,
             isLoggedIn: _isLoggedIn,
             userEmail: _userEmail,
             wellnessController: widget.wellnessController,
@@ -306,6 +307,7 @@ class _AuthLandingPage extends StatelessWidget {
                     _BrandBadge(
                       colorScheme: colorScheme,
                       showAndroidTag: true,
+                      showChairIcon: false,
                       compact: false,
                     ),
                     const SizedBox(height: 36),
@@ -375,11 +377,13 @@ class _BrandBadge extends StatelessWidget {
   const _BrandBadge({
     required this.colorScheme,
     required this.showAndroidTag,
+    this.showChairIcon = true,
     required this.compact,
   });
 
   final ColorScheme colorScheme;
   final bool showAndroidTag;
+  final bool showChairIcon;
   final bool compact;
 
   /// 依可用寬度與平台標章調整品牌標誌版面。
@@ -391,20 +395,22 @@ class _BrandBadge extends StatelessWidget {
         return Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: compactLayout ? 32 : 40,
-              height: compactLayout ? 32 : 40,
-              decoration: BoxDecoration(
-                color: colorScheme.primary.withValues(alpha: 0.16),
-                borderRadius: BorderRadius.circular(12),
+            if (showChairIcon) ...[
+              Container(
+                width: compactLayout ? 32 : 40,
+                height: compactLayout ? 32 : 40,
+                decoration: BoxDecoration(
+                  color: colorScheme.primary.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Icon(
+                  Icons.event_seat_rounded,
+                  color: colorScheme.primary,
+                  size: compactLayout ? 20 : 26,
+                ),
               ),
-              child: Icon(
-                Icons.event_seat_rounded,
-                color: colorScheme.primary,
-                size: compactLayout ? 20 : 26,
-              ),
-            ),
-            const SizedBox(width: 8),
+              const SizedBox(width: 8),
+            ],
             Text(
               '智慧座椅',
               style: TextStyle(

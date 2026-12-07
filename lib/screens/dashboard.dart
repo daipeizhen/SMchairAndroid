@@ -32,7 +32,6 @@ class DashboardPage extends StatefulWidget {
 /// 管理座椅入座、資料同步、校準與總覽頁狀態。
 class _DashboardPageState extends State<DashboardPage> {
   bool _isLoading = false;
-  bool _isCalibrating = false;
   final Set<String> _promptedAutoCheckoutIds = {};
   late final VoidCallback _controllerListener;
   Timer? _pageTimer;
@@ -136,11 +135,13 @@ class _DashboardPageState extends State<DashboardPage> {
       widget.controller.startAutoSync();
       await _fetch();
       if (!mounted || checkin.calibrated) return;
-      final shouldCalibrate = await showDialog<bool>(
+      final openSettings = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('需要校準坐姿'),
-          content: const Text('請坐正並保持不動約 5 秒，現在要開始校準嗎？'),
+          content: const Text(
+            '請前往個人設定的座椅設定進行校準。校準時請坐正並保持不動約 5 秒。',
+          ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
@@ -148,12 +149,12 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
             FilledButton(
               onPressed: () => Navigator.pop(dialogContext, true),
-              child: const Text('開始校準'),
+              child: const Text('前往設定'),
             ),
           ],
         ),
       );
-      if (shouldCalibrate == true && mounted) await _calibrateAuto();
+      if (openSettings == true && mounted) widget.onOpenSettings();
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.of(
@@ -243,51 +244,6 @@ class _DashboardPageState extends State<DashboardPage> {
     // 由控制器依後端輪詢同步資料，畫面跟著控制器狀態更新
     await widget.controller.refreshFromServer();
     if (mounted) setState(() => _isLoading = false);
-  }
-
-  /// 校準前先入座，再顯示校準結果並更新姿勢資料。
-  Future<void> _calibrateAuto() async {
-    if (_isCalibrating) return;
-
-    final messenger = ScaffoldMessenger.of(context);
-    setState(() => _isCalibrating = true);
-
-    try {
-      final chairId = await ApiService.getSavedChairId();
-      if (chairId == null || chairId.isEmpty) {
-        throw StateError('請先到設定選擇椅子。');
-      }
-      final checkin = await ApiService.chairCheckin(deviceId: chairId);
-      if (!checkin.success) throw StateError(checkin.message);
-      final result = await ApiService.calibrateChairAuto();
-
-      if (!mounted) return;
-
-      if (result.success) {
-        await widget.controller.refreshFromServer();
-        final samplesText = result.samples != null
-            ? '，樣本數 ${result.samples}'
-            : '';
-        messenger.showSnackBar(SnackBar(content: Text('校準成功$samplesText')));
-      } else {
-        messenger.showSnackBar(SnackBar(content: Text(result.message)));
-      }
-    } catch (error) {
-      if (!mounted) return;
-      messenger.showSnackBar(
-        SnackBar(
-          content: Text(
-            error is StateError
-                ? error.message.toString()
-                : '校準失敗，請檢查連線與感測器資料。',
-          ),
-        ),
-      );
-    } finally {
-      if (mounted) {
-        setState(() => _isCalibrating = false);
-      }
-    }
   }
 
   /// 顯示即時姿勢數據、近期歷史紀錄與座椅操作。
@@ -516,68 +472,6 @@ class _DashboardPageState extends State<DashboardPage> {
           const SizedBox(height: 16),
 
           _buildReportSnapshot(),
-
-          const SizedBox(height: 16),
-
-          // 快速操作
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '資料操作',
-                  style: TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A),
-                  ),
-                ),
-                const SizedBox(height: 8),
-
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _isLoading ? null : _fetch,
-                        icon: _isLoading
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.refresh),
-                        label: Text(_isLoading ? '取得中...' : '更新資料'),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: ElevatedButton.icon(
-                        onPressed: _isCalibrating ? null : _calibrateAuto,
-                        icon: _isCalibrating
-                            ? const SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.tune_rounded),
-                        label: Text(_isCalibrating ? '校準中...' : '自動校準'),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
         ],
       ),
     );
