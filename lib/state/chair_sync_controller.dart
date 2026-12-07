@@ -284,16 +284,16 @@ class ChairSyncController extends ChangeNotifier {
     final source = _postureSource(payload);
     final backendDisplay = source['posture_display']?.toString().trim();
     final occupied = _occupancyFrom(payload) ?? _occupancyFrom(source);
-    final reportedCode = _postureCodeFrom(source, occupied);
-    final code = occupied == false
-        ? 'empty'
-        : ApiService.toPostureCode(backendDisplay ?? '') ?? reportedCode;
-    final displayName = code == 'empty'
+    final occupiedBySomeoneElse = occupied == true && payload['mine'] == false;
+    final code = occupiedBySomeoneElse ? '' : _postureCodeFrom(source, occupied);
+    final displayName = occupiedBySomeoneElse
+        ? '使用中'
+        : code == 'empty'
         ? ApiService.toDisplayName(code)
+        : code.isEmpty
+        ? '等待坐姿資料'
         : backendDisplay?.isNotEmpty == true
         ? backendDisplay!
-        : code.isEmpty
-        ? '等待同步'
         : ApiService.toDisplayName(code);
     final score = ApiService.toScore(code);
     final isSedentary =
@@ -346,7 +346,13 @@ class ChairSyncController extends ChangeNotifier {
 
   /// 讀取後端支援的姿勢欄位別名與座椅使用狀態。
   String _postureCodeFrom(Map<String, dynamic> payload, Object? occupied) {
+    if (occupied == false) return 'empty';
+    if (payload.containsKey('posture') && payload['posture'] == null) {
+      return occupied == true ? '' : 'empty';
+    }
+
     for (final key in [
+      'posture_display',
       'posture',
       'posture_code',
       'current_posture',
@@ -354,30 +360,16 @@ class ChairSyncController extends ChangeNotifier {
       'state',
       'label',
     ]) {
-      final value = payload[key]?.toString().trim();
-      if (value != null && value.isNotEmpty) {
-        return _normalizePostureCode(value);
+      final value = payload[key]?.toString().trim().toLowerCase();
+      if (value == null || value.isEmpty) continue;
+      final code = ApiService.toPostureCode(value);
+      if (code != null) return code;
+      if (value == 'unoccupied' || value == 'none' || value == 'no_data') {
+        return occupied == true ? '' : 'empty';
       }
     }
 
     return occupied == true ? '' : 'empty';
-  }
-
-  /// 將常見的入座狀態文字轉換為應用程式使用的標準姿勢代碼。
-  String _normalizePostureCode(String value) {
-    switch (value.toLowerCase()) {
-      case 'occupied':
-      case 'seated':
-      case 'sitting':
-        return 'normal';
-      case 'unoccupied':
-      case 'empty':
-      case 'none':
-      case 'no_data':
-        return 'empty';
-      default:
-        return value;
-    }
   }
 
   /// 從結構化或舊版通知資料中擷取可讀的姿勢名稱。

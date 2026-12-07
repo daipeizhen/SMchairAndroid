@@ -64,7 +64,7 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
   /// 姿勢資料尚未載入時更新初始提示文字。
   void _syncFromController() {
     final postureCode = widget.controller.postureCode;
-    if (postureCode.isEmpty && !_adviceVisible) {
+    if ((postureCode.isEmpty || postureCode == 'empty') && !_adviceVisible) {
       _advice = '目前尚未取得姿勢資料，請先完成同步後再取得 AI 建議。';
     }
   }
@@ -80,7 +80,8 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
       return;
     }
 
-    if (widget.controller.postureCode.isEmpty) {
+    final postureCode = ApiService.toPostureCode(widget.controller.postureCode);
+    if (postureCode == null || postureCode == 'empty') {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('目前尚未取得姿勢資料，請稍後再試。')));
@@ -99,7 +100,7 @@ class _AiAdvicePageState extends State<AiAdvicePage> {
 
     try {
       final result = await ApiService.getAdvice(
-        widget.controller.postureCode,
+        postureCode,
         userMessage: safeMessage,
       );
 

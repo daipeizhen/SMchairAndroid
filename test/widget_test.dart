@@ -40,6 +40,21 @@ void main() {
       await controller.refreshFromServer();
       expect(controller.sessionOpenedAt, isNotNull);
 
+      for (final payload in [
+        '{"online":true,"active":true,"mine":true,"posture":null,"status":"occupied"}',
+        '{"online":true,"active":true,"status":"occupied"}',
+      ]) {
+        chairStatus = payload;
+        await controller.refreshFromServer();
+        expect(controller.postureCode, isEmpty);
+        expect(controller.postureLabel, '等待坐姿資料');
+      }
+
+      chairStatus = '{"online":true,"active":true,"mine":false,"posture":null}';
+      await controller.refreshFromServer();
+      expect(controller.postureCode, isEmpty);
+      expect(controller.postureLabel, '使用中');
+
       chairStatus =
           '{"online":true,"occupied":false,"latest":{"posture_display":"姿勢正常"}}';
       await controller.refreshFromServer();
@@ -60,6 +75,72 @@ void main() {
       expect(controller.sessionOpenedAt, isNull);
     }, () => client);
   });
+
+  test('check-in timeout confirms ownership of the selected chair', () async {
+    SharedPreferences.setMockInitialValues({
+      'auth_token': 'test-token',
+      'last_chair_device_id': 'old-chair',
+    });
+    var mine = false;
+    final client = MockClient((request) async {
+      if (request.method == 'POST') {
+        expect(request.url.path, endsWith('/chair/checkin'));
+        throw TimeoutException('check-in request timed out');
+      }
+      expect(request.method, 'GET');
+      expect(request.url.path, endsWith('/chair/status'));
+      expect(request.url.queryParameters['device_id'], 'selected-chair');
+      return http.Response('{"mine":$mine,"calibrated":true}', 200);
+    });
+
+    await http.runWithClient(() async {
+      final unconfirmed = await ApiService.chairCheckin(
+        deviceId: 'selected-chair',
+      );
+      expect(unconfirmed.success, isFalse);
+      expect(await ApiService.getSavedChairId(), 'old-chair');
+
+      mine = true;
+      final confirmed = await ApiService.chairCheckin(
+        deviceId: 'selected-chair',
+      );
+      expect(confirmed.success, isTrue);
+      expect(confirmed.calibrated, isTrue);
+      expect(await ApiService.getSavedChairId(), 'selected-chair');
+    }, () => client);
+  });
+
+  for (final isCalibration in [false, true]) {
+    final task = isCalibration ? 'calibration' : 'AI advice';
+    test('$task retries transient status query failures', () async {
+      SharedPreferences.setMockInitialValues({'auth_token': 'test-token'});
+      var submissions = 0;
+      var queries = 0;
+      final client = MockClient((request) async {
+        if (request.method == 'POST') {
+          submissions++;
+          return http.Response('{"job_id":"job-1"}', 202);
+        }
+        expect(
+          request.url.path,
+          endsWith(isCalibration ? '/chair/calibration' : '/agent/jobs/job-1'),
+        );
+        queries++;
+        if (queries == 1) throw TimeoutException('status request timed out');
+        if (queries == 2) throw http.ClientException('connection interrupted');
+        return http.Response('{"status":"done","advice":"take a break"}', 200);
+      });
+
+      await http.runWithClient(() async {
+        final success = isCalibration
+            ? (await ApiService.calibrateChairAuto()).success
+            : (await ApiService.getAdvice('normal')).success;
+        expect(success, isTrue);
+        expect(submissions, 1);
+        expect(queries, 3);
+      }, () => client);
+    });
+  }
 
   // 確認應用程式根元件可以建立初始畫面。
   testWidgets('App shell renders', (WidgetTester tester) async {
