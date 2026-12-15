@@ -751,20 +751,30 @@ class ApiService {
           .timeout(const Duration(seconds: 15));
       if (response.statusCode != 200) return [];
 
+      List? pickList(Map m) {
+        for (final key in [
+          'tasks',
+          'recommended_exercises',
+          'exercises',
+          'data',
+        ]) {
+          final value = m[key];
+          if (value is List && value.isNotEmpty) return value;
+        }
+        return null;
+      }
+
       final decoded = jsonDecode(response.body);
       final value = decoded is List
           ? decoded
           : decoded is Map
-          ? (decoded['recommended_exercises'] ??
-                decoded['exercises'] ??
-                decoded['tasks'] ??
-                decoded['data'])
+          ? pickList(decoded)
           : null;
       if (value is! List) return [];
       return value
           .whereType<Map>()
           .map((item) => item.cast<String, dynamic>())
-          .take(6)
+          .take(3)
           .toList();
     } catch (_) {
       return [];

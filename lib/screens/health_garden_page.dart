@@ -105,7 +105,13 @@ class _HealthGardenPageState extends State<HealthGardenPage>
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(completed ? '任務完成，花園獲得成長能量！' : '今天已完成這個任務，明天再來一次。'),
+        content: Text(
+          completed
+              ? '任務完成，花園獲得成長能量！'
+              : widget.controller.isCompletedToday(task.id)
+              ? '今天已完成這個任務，明天再來一次。'
+              : '目前無法記錄，請稍後再試',
+        ),
       ),
     );
   }

@@ -68,23 +68,12 @@ class WellnessController extends ChangeNotifier {
   List<WellnessTask> _dailyTasks = const [];
   final Set<String> _aiAdviceTaskKeys = {};
 
-  /// 最多回傳六項每日任務，並排除與 AI 建議重複的項目。
+  /// 保留後端指定的每日任務，只有備用任務才排除重複的 AI 建議。
   List<WellnessTask> get tasks {
-    final source = _dailyTasks.isEmpty ? _baseTasks : _dailyTasks;
-    final selected = <WellnessTask>[];
-    for (final task in source) {
-      if (!_conflictsWithAiAdvice(task)) selected.add(task);
-      if (selected.length == 6) return List.unmodifiable(selected);
-    }
-
-    for (final task in _baseTasks) {
-      if (!_conflictsWithAiAdvice(task) &&
-          !selected.any((item) => item.id == task.id)) {
-        selected.add(task);
-      }
-      if (selected.length == 6) break;
-    }
-    return List.unmodifiable(selected);
+    if (_dailyTasks.isNotEmpty) return List.unmodifiable(_dailyTasks);
+    return List.unmodifiable(
+      _baseTasks.where((task) => !_conflictsWithAiAdvice(task)).take(3),
+    );
   }
 
   int get level => (points ~/ 100) + 1;
@@ -226,7 +215,7 @@ class WellnessController extends ChangeNotifier {
   Future<void> _loadDailyTasks({bool force = false}) async {
     final prefs = await SharedPreferences.getInstance();
     final today = _dateKey(DateTime.now());
-    if (!force && prefs.getString(_key('dailyTasksDate')) == today) {
+    if (!force && prefs.getString(_key('dailyTasksDateV2')) == today) {
       final cached = prefs.getString(_key('dailyTasks'));
       if (cached != null && cached.isNotEmpty) {
         try {
@@ -235,7 +224,7 @@ class WellnessController extends ChangeNotifier {
             _dailyTasks = decoded
                 .whereType<Map>()
                 .map((item) => _taskFromExercise(item.cast<String, dynamic>()))
-                .take(6)
+                .take(3)
                 .toList();
             if (_dailyTasks.isNotEmpty) return;
           }
@@ -247,13 +236,13 @@ class WellnessController extends ChangeNotifier {
 
     final exercises = await ApiService.getStretchPlan();
     if (exercises.isEmpty) {
-      _dailyTasks = _baseTasks.take(6).toList();
+      _dailyTasks = const [];
       return;
     }
 
-    _dailyTasks = exercises.take(6).map(_taskFromExercise).toList();
-    await prefs.setString(_key('dailyTasksDate'), today);
-    await prefs.setString(_key('dailyTasks'), jsonEncode(exercises.take(6)));
+    _dailyTasks = exercises.map(_taskFromExercise).toList();
+    await prefs.setString(_key('dailyTasksDateV2'), today);
+    await prefs.setString(_key('dailyTasks'), jsonEncode(exercises));
   }
 
   /// 將後端伸展項目的資料格式轉換為應用程式的任務模型。
@@ -319,18 +308,16 @@ class WellnessController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 每項任務每天只記錄一次，並套用本機或後端回傳的獎勵。
+  /// 每項任務每天只記錄一次，完成後套用後端回傳的獎勵。
   Future<bool> completeTask(WellnessTask task, {String feedback = '完成'}) async {
-    if (isCompletedToday(task.id)) return false;
-    Map<String, dynamic>? garden;
-    if (task.exerciseId != null) {
-      garden = await ApiService.completeWellnessTask(
-        exerciseId: task.exerciseId!,
-        source: 'daily',
-        feedback: feedback,
-      );
-      if (garden == null) return false;
-    }
+    final exerciseId = task.exerciseId;
+    if (exerciseId == null || isCompletedToday(task.id)) return false;
+    final garden = await ApiService.completeWellnessTask(
+      exerciseId: exerciseId,
+      source: 'daily',
+      feedback: feedback,
+    );
+    if (garden == null) return false;
 
     final today = _dateKey(DateTime.now());
     final isFirstTaskToday = !records.any((record) => record.dateKey == today);
@@ -345,14 +332,9 @@ class WellnessController extends ChangeNotifier {
         points: earnedPoints,
       ),
     );
-    if (garden != null && garden.isNotEmpty) {
-      _applyGarden(garden);
-    } else if (task.exerciseId == null) {
-      points += earnedPoints;
-    }
+    _applyGarden(garden);
     activeTaskId = null;
     latestFeedback = feedback;
-    if (task.exerciseId == null) _recalculateStreak();
     await _persist();
     notifyListeners();
     return true;
