@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../models/wellness_models.dart';
 import '../state/wellness_controller.dart';
@@ -400,6 +401,28 @@ class _HealthGardenPageState extends State<HealthGardenPage>
     );
   }
 
+  Future<void> _openVideo(Uri url) async {
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } on Exception {
+      // 平台可能在找不到可開啟連結的應用程式時拋出例外。
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('無法開啟 YouTube 影片，請稍後再試。')),
+    );
+  }
+
+  Widget _videoButton(Uri url) => TextButton.icon(
+    onPressed: () => _openVideo(url),
+    icon: const Icon(Icons.play_circle_outline_rounded),
+    label: const Text('觀看伸展影片'),
+    style: TextButton.styleFrom(
+      foregroundColor: const Color(0xFF166534),
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+    ),
+  );
+
   /// 標示目前選為推薦介入任務的項目。
   Widget _recommendedCard(WellnessTask task) {
     final accepted = widget.controller.activeTaskId == task.id;
@@ -435,6 +458,7 @@ class _HealthGardenPageState extends State<HealthGardenPage>
             task.description,
             style: const TextStyle(color: Color(0xFF78350F), height: 1.45),
           ),
+          if (task.videoUrl case final url?) _videoButton(url),
           const SizedBox(height: 14),
           Container(
             width: double.infinity,
@@ -602,6 +626,7 @@ class _HealthGardenPageState extends State<HealthGardenPage>
                     fontWeight: FontWeight.w700,
                   ),
                 ),
+                if (task.videoUrl case final url?) _videoButton(url),
               ],
             ),
           ),

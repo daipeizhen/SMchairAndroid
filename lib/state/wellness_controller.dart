@@ -270,7 +270,23 @@ class WellnessController extends ChangeNotifier {
       points: 10,
       exerciseId: int.tryParse(id ?? ''),
       group: exercise['group']?.toString(),
+      videoUrl: _videoUrl(exercise),
     );
+  }
+
+  Uri? _videoUrl(Map<String, dynamic> exercise) {
+    for (final key in ['video_url', 'youtube_url']) {
+      final raw = exercise[key];
+      if (raw is! String) continue;
+      final uri = Uri.tryParse(raw.trim());
+      if (uri == null || !['https', 'http'].contains(uri.scheme)) continue;
+      if (uri.host == 'youtu.be' ||
+          uri.host == 'youtube.com' ||
+          uri.host.endsWith('.youtube.com')) {
+        return uri;
+      }
+    }
+    return null;
   }
 
   /// 匯入後端完成紀錄，並略過本機已有的重複項目。

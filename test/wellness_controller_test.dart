@@ -1,16 +1,56 @@
 import 'dart:convert';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:smart_chair_app/models/wellness_models.dart';
+import 'package:smart_chair_app/screens/health_garden_page.dart';
 import 'package:smart_chair_app/services/api_service.dart';
 import 'package:smart_chair_app/state/wellness_controller.dart';
 
+class _GardenController extends WellnessController {
+  @override
+  Future<void> refreshHistory() async {}
+
+  @override
+  bool isCompletedToday(String taskId) => taskId == '1';
+
+  @override
+  List<WellnessTask> get tasks => [
+    for (var i = 1; i <= 3; i++)
+      WellnessTask(
+        id: '$i',
+        exerciseId: i,
+        title: '伸展 $i',
+        description: '說明',
+        postureCode: 'ai',
+        durationSeconds: 30,
+        points: 10,
+        videoUrl: Uri.parse('https://youtu.be/$i'),
+      ),
+  ];
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  testWidgets('推薦卡和三項每日任務均可觀看影片，包含已完成項目', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(360, 2200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: HealthGardenPage(
+          controller: _GardenController(),
+          postureCode: 'ai',
+        ),
+      ),
+    );
+    expect(find.text('觀看伸展影片'), findsNWidgets(4));
+    expect(find.byTooltip('完成任務'), findsNWidgets(2));
+  });
 
   test('任務清單跳過空陣列及非清單欄位', () async {
     SharedPreferences.setMockInitialValues({'auth_token': 'test'});
@@ -51,6 +91,11 @@ void main() {
           expect(controller.points, 15);
           await controller.initialize('test');
           expect(plans, 1);
+          expect(controller.tasks.map((t) => t.videoUrl?.toString()), [
+            'https://youtu.be/first',
+            'https://www.youtube.com/watch?v=second',
+            null,
+          ]);
           expect(controller.tasks.map((t) => t.exerciseId), [1, 2, 3]);
         },
         () => MockClient((request) async {
@@ -60,7 +105,13 @@ void main() {
             return http.Response(
               jsonEncode({
                 'tasks': [
-                  for (var i = 1; i <= 3; i++) {'id': i},
+                  {'id': 1, 'video_url': ' https://youtu.be/first '},
+                  {
+                    'id': 2,
+                    'video_url': '',
+                    'youtube_url': 'https://www.youtube.com/watch?v=second',
+                  },
+                  {'id': 3, 'video_url': 'https://youtube.com.invalid/third'},
                 ],
                 'recommended_exercises': [
                   if (hasAdvice) {'id': 99},

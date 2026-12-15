@@ -9,6 +9,7 @@ class WellnessTask {
     required this.points,
     this.exerciseId,
     this.group,
+    this.videoUrl,
   });
 
   final String id;
@@ -19,6 +20,7 @@ class WellnessTask {
   final int points;
   final int? exerciseId;
   final String? group;
+  final Uri? videoUrl;
 }
 
 /// 記錄已完成任務的日期、使用者回饋與取得點數。
