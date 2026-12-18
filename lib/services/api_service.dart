@@ -22,10 +22,16 @@ class ChairBattery {
   /// 解析電池資料；回應中沒有電池欄位時回傳 null。
   static ChairBattery? fromJson(dynamic value) {
     if (value is! Map) return null;
+    final percent = value['percent'];
+    final voltage = value['voltage'];
     return ChairBattery(
-      present: value['present'] as bool?,
-      percent: (value['percent'] as num?)?.toInt(),
-      voltage: (value['voltage'] as num?)?.toDouble(),
+      present: value['present'] is bool ? value['present'] : null,
+      percent: percent is num && percent >= 0 && percent <= 100
+          ? percent.toInt()
+          : null,
+      voltage: voltage is num && voltage.isFinite && voltage >= 0
+          ? voltage.toDouble()
+          : null,
       updatedAt: DateTime.tryParse(value['updated_at']?.toString() ?? ''),
     );
   }
@@ -105,25 +111,6 @@ class ApiService {
     'empty': '無人就坐',
   };
 
-  static const Map<String, int> _scores = {
-    'normal': 100,
-    'forward': 60,
-    'left': 70,
-    'right': 68,
-    'recline': 72,
-    'sedentary': 66,
-    'empty': 0,
-  };
-
-  static const Map<String, String> _risks = {
-    'normal': '低風險',
-    'forward': '高風險',
-    'left': '中風險',
-    'right': '中風險',
-    'recline': '中風險',
-    'sedentary': '高風險',
-  };
-
   /// 將後端姿勢代碼轉成介面使用的中文名稱。
   static String toDisplayName(String code) => _displayNames[code] ?? code;
 
@@ -143,12 +130,6 @@ class ApiService {
       _ => null,
     };
   }
-
-  /// 依標準姿勢代碼取得介面顯示分數。
-  static int toScore(String code) => _scores[code] ?? 70;
-
-  /// 依標準姿勢代碼取得風險等級文字。
-  static String toRisk(String code) => _risks[code] ?? '未知';
 
   /// 為已知姿勢名稱提供一致的圖表與狀態顏色。
   static Color postureColor(String value) {
@@ -243,9 +224,6 @@ class ApiService {
     if (auth && token != null && token.isNotEmpty) {
       headers['Authorization'] = 'Token $token';
     }
-    debugPrint(
-      'ApiService._headers -> tokenPresent=${token != null && token.isNotEmpty}, auth=$auth',
-    );
     return headers;
   }
 
@@ -305,8 +283,26 @@ class ApiService {
     return fallback;
   }
 
+  /// 後端依台灣日期統計，查詢失敗時回傳 null。
+  static Future<Map<String, dynamic>?> getPostureToday() async {
+    try {
+      if (!await isLoggedIn()) return null;
+      final res = await http
+          .get(
+            _buildApiUri('posture/today'),
+            headers: await _headers(auth: true),
+          )
+          .timeout(const Duration(seconds: 10));
+      if (res.statusCode != 200) return null;
+      final decoded = jsonDecode(res.body);
+      return decoded is Map ? decoded.cast<String, dynamic>() : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 解析直接回傳的通知清單，或常見包裝欄位中的通知清單。
-  static List<Map<String, dynamic>> _decodeNotificationList(String body) {
+  static List<Map<String, dynamic>>? _decodeNotificationList(String body) {
     try {
       final decoded = jsonDecode(body);
       if (decoded is List) {
@@ -328,10 +324,10 @@ class ApiService {
         }
       }
     } catch (_) {
-      return [];
+      return null;
     }
 
-    return [];
+    return null;
   }
 
   /// 檢查使用者名稱是否已註冊，無法確認時回傳 null。
@@ -420,12 +416,7 @@ class ApiService {
     } on http.ClientException {
       return (success: false, message: '請連網', email: null, errorCode: null);
     } on TimeoutException {
-      return (
-        success: false,
-        message: '請連網',
-        email: null,
-        errorCode: null,
-      );
+      return (success: false, message: '請連網', email: null, errorCode: null);
     } catch (error) {
       return (
         success: false,
@@ -559,7 +550,10 @@ class ApiService {
           .timeout(const Duration(seconds: 10));
 
       if (res.statusCode == 200) {
-        return (jsonDecode(res.body) as List).cast<Map<String, dynamic>>();
+        final body = jsonDecode(res.body);
+        final records = body is Map ? body['records'] : body;
+        if (records is! List) return [];
+        return records.whereType<Map<String, dynamic>>().toList();
       }
       return [];
     } catch (_) {
@@ -568,6 +562,14 @@ class ApiService {
   }
 
   // ── AI 建議 ──────────────────────────────────────────────────
+  // AI 工作可能同時提供通用的 HTTP 訊息與具體的拒答或額度說明。
+  static String _agentMessage(Map<String, dynamic>? data, String fallback) {
+    final error = data?['error'];
+    return error is String && error.trim().isNotEmpty
+        ? error.trim()
+        : _extractMessage(data, fallback);
+  }
+
   /// 送出 AI 建議工作並持續查詢，直到完成、失敗或逾時。
   static Future<
     ({
@@ -611,7 +613,7 @@ class ApiService {
         return (
           success: false,
           advice: '',
-          message: _extractMessage(
+          message: _agentMessage(
             submitData,
             '送出 AI 建議失敗：${submitRes.statusCode}',
           ),
@@ -673,7 +675,7 @@ class ApiService {
           return (
             success: false,
             advice: '',
-            message: _extractMessage(data, 'AI 建議生成失敗。'),
+            message: _agentMessage(data, 'AI 建議生成失敗。'),
             postureDisplay: null,
             posture: null,
             recommendedExercises: const <Map<String, dynamic>>[],
@@ -683,10 +685,7 @@ class ApiService {
           return (
             success: false,
             advice: '',
-            message: _extractMessage(
-              data,
-              '查詢 AI 任務失敗：${resultRes.statusCode}',
-            ),
+            message: _agentMessage(data, '查詢 AI 任務失敗：${resultRes.statusCode}'),
             postureDisplay: null,
             posture: null,
             recommendedExercises: const <Map<String, dynamic>>[],
@@ -803,7 +802,8 @@ class ApiService {
         return null;
       }
       final decoded = jsonDecode(response.body);
-      final garden = decoded is Map ? decoded['garden'] : null;
+      if (decoded is! Map || decoded['success'] == false) return null;
+      final garden = decoded['garden'];
       return garden is Map
           ? garden.cast<String, dynamic>()
           : <String, dynamic>{};
@@ -857,26 +857,21 @@ class ApiService {
     }
   }
 
-  // ── 通知 ────────────────────────────────────────────────────
-  /// 取得目前登入使用者的姿勢提醒與週報通知。
-  static Future<List<Map<String, dynamic>>> getNotificationHistory({
+  static Future<List<Map<String, dynamic>>?> getNotificationHistory({
     int limit = 50,
     String? kind,
   }) async {
     try {
       if (!await isLoggedIn()) {
-        return [];
+        return null;
       }
 
-      Future<List<Map<String, dynamic>>> fetch(String path) async {
+      Future<List<Map<String, dynamic>>?> fetch(String path) async {
         final res = await http
             .get(
               _buildApiUri(
                 path,
-                queryParameters: {
-                  'limit': '$limit',
-                  'kind': ?kind,
-                },
+                queryParameters: {'limit': '$limit', 'kind': ?kind},
               ),
               headers: await _headers(auth: true),
             )
@@ -885,16 +880,15 @@ class ApiService {
         if (res.statusCode == 200) {
           return _decodeNotificationList(res.body);
         }
-        return [];
+        return null;
       }
 
       return await fetch('notification/history');
     } catch (_) {
-      return [];
+      return null;
     }
   }
 
-  // ── 使用者設定 ──────────────────────────────────────────────────────
   /// 將使用者顯示名稱、身高、體重與電子郵件更新至後端。
   static Future<bool> updateMe(Map<String, dynamic> updates) async {
     try {
@@ -1278,11 +1272,7 @@ class ApiService {
       var pollInterval = const Duration(seconds: 1);
       while (elapsed.elapsed < _calibrationTimeout) {
         await Future<void>.delayed(
-          _remainingPollTime(
-            elapsed,
-            _calibrationTimeout,
-            pollInterval,
-          ),
+          _remainingPollTime(elapsed, _calibrationTimeout, pollInterval),
         );
         final timeout = _remainingPollTime(
           elapsed,

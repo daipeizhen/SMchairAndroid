@@ -4,112 +4,43 @@ import '../services/api_service.dart';
 import '../services/browser_notification_stub.dart'
     if (dart.library.html) '../services/browser_notification_web.dart';
 
-/// 保存座椅即時狀態，並與後端同步姿勢及通知資料。
 class ChairSyncController extends ChangeNotifier {
   ChairSyncController() : sessionOpenedAt = null;
 
   String postureLabel = '';
   String postureCode = '';
-  int postureScore = 0;
+  int? _dailyScore;
+  int? get postureScore => _dailyScore;
+  String get postureScoreText =>
+      _dailyScore == null ? '尚無資料' : '$_dailyScore 分';
+
+  // 專題自訂的每日坐姿表現分級，不代表醫療診斷。
+  String get dailyRisk => switch (_dailyScore) {
+    null => '尚無資料',
+    >= 80 => '低風險',
+    >= 60 => '中風險',
+    _ => '高風險',
+  };
   bool isGoodPosture = false;
   String latestAdvice = '等待後端資料同步';
   DateTime? sessionOpenedAt;
   DateTime updatedAt = DateTime.now();
-  DateTime lastBackendSyncAt = DateTime.now();
-  bool _lastPostureWasSedentary = false;
-  final Set<String> _knownNotificationIds = {};
-  bool _notificationHistoryLoaded = false;
+  DateTime? lastBackendSyncAt;
+  bool syncFailed = false;
+  bool offline = false;
+  String? _device;
+  Future<void>? _statusRequest;
+  Future<void>? _historyRequest;
   DateTime? _lastAutoCheckoutPromptAt;
+  int _identity = 0;
+  int get identity => _identity;
+  bool weeklyError = false;
+  List<Map<String, dynamic>> _weekly = [];
 
-  Timer? _syncTimer;
-  ChairBattery? chairBattery;
-  bool chairOnline = false;
-
-  final List<Map<String, dynamic>> notifications = [];
-  final List<Map<String, dynamic>> postureHistory = [];
-
-  /// 更新目前姿勢、記錄歷史，並在需要調整時建立提醒。
-  void updatePosture({
-    required String code,
-    required String label,
-    required int score,
-    required String advice,
-    required bool isGood,
-  }) {
-    postureCode = code;
-    postureLabel = label;
-    postureScore = score;
-    isGoodPosture = isGood;
-    latestAdvice = _cleanAdviceText(advice);
-    updatedAt = DateTime.now();
-
-    addPostureHistory(label: label, score: score, isGood: isGood);
-    if (!isGood) addPostureNotification(label);
-
-    notifyListeners();
-  }
-
-  /// 新增本機姿勢紀錄，並將保留筆數限制為 100 筆。
-  void addPostureHistory({
-    required String label,
-    required int score,
-    required bool isGood,
-  }) {
-    postureHistory.add({
-      'label': label,
-      'score': score,
-      'isGood': isGood,
-      'time': DateTime.now(),
-    });
-    if (postureHistory.length > 100) postureHistory.removeAt(0);
-  }
-
-  /// 為需要調整的姿勢建立本機提醒。
-  void addPostureNotification(String posture) {
-    final now = TimeOfDay.now();
-    final timeText =
-        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-
-    notifications.insert(0, {
-      'title': posture,
-      'time': timeText,
-      'message': '坐姿提醒：請調整坐姿。',
-      'icon': Icons.warning_amber_rounded,
-      'color': ApiService.postureColor(posture),
-    });
-
-    if (notifications.length > 20) notifications.removeLast();
-  }
-
-  /// 清除目前顯示的提醒，並通知監聽中的畫面。
-  void clearNotifications() {
-    notifications.clear();
-    notifyListeners();
-  }
-
-  /// 清除目前控制器記憶體中的姿勢紀錄。
-  void clearPostureHistory() {
-    postureHistory.clear();
-    notifyListeners();
-  }
-
-  /// 登出時清除帳號相關姿勢、座椅與通知狀態。
+  /// 登出時一次清除提醒、計時與座椅資料，並取消所有輪詢。
   void clearUserData() {
-    postureLabel = '';
-    postureCode = '';
-    postureScore = 0;
-    isGoodPosture = false;
-    latestAdvice = '等待後端資料同步';
-    sessionOpenedAt = null;
-    _lastPostureWasSedentary = false;
-    chairBattery = null;
-    chairOnline = false;
-    notifications.clear();
-    postureHistory.clear();
-    _knownNotificationIds.clear();
-    _notificationHistoryLoaded = false;
     _lastAutoCheckoutPromptAt = null;
-    notifyListeners();
+    stopSession();
   }
 
   /// 最多每 15 分鐘允許顯示一次自動離座彈窗。
@@ -125,14 +56,71 @@ class ChairSyncController extends ChangeNotifier {
     return true;
   }
 
-  /// 尚未開始計時時，建立新的入座使用時段。
+  bool notificationError = false;
+  bool get notificationsLoaded => _notificationHistoryLoaded;
+  String get todayReminderText {
+    if (!_notificationHistoryLoaded || notificationError) return '尚無資料';
+    final today = DateTime.now();
+    final reminders = notifications.where((n) => n['kind'] != 'weekly');
+    if (reminders.any((n) => n['date'] == null)) return '尚無資料';
+    final count = reminders
+        .where((n) => DateUtils.isSameDay(n['date'], today))
+        .length;
+    return '$count 次';
+  }
+
+  bool _lastPostureWasSedentary = false;
+  ChairBattery? chairBattery;
+  bool chairOnline = false;
+  final Set<String> _knownNotificationIds = {};
+  bool _notificationHistoryLoaded = false;
+
+  Timer? _syncTimer;
+  Timer? _todayTimer;
+  int _syncGeneration = 0;
+  double sittingMinutes = 0;
+  List<Map<String, dynamic>> todayPostures = [];
+
+  final List<Map<String, dynamic>> notifications = [];
+  final List<Map<String, dynamic>> postureHistory = [];
+
+  void clearNotifications() {
+    notifications.clear();
+    notifyListeners();
+  }
+
+  void clearPostureHistory() {
+    postureHistory.clear();
+    notifyListeners();
+  }
+
   void startSession() {
     sessionOpenedAt ??= DateTime.now();
     notifyListeners();
   }
 
-  /// 結束目前使用時段並清除暫存的座椅連線狀態。
   void stopSession() {
+    _knownNotificationIds.clear();
+    notifications.clear();
+    _notificationHistoryLoaded = false;
+    notificationError = false;
+    resetChairStatus();
+  }
+
+  /// 換椅先中止輪詢並清空即時資料，帳號通知由登出流程清除。
+  void resetChairStatus() {
+    stopAutoSync();
+    _identity++;
+    _weekly = [];
+    weeklyError = false;
+    postureHistory.clear();
+    _dailyScore = null;
+    todayPostures = [];
+    sittingMinutes = 0;
+    offline = syncFailed = false;
+    lastBackendSyncAt = null;
+    _device = null;
+    _applyPosturePayload(const {'posture': 'empty'});
     sessionOpenedAt = null;
     _lastPostureWasSedentary = false;
     chairBattery = null;
@@ -140,78 +128,267 @@ class ChairSyncController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 銷毀控制器前取消定期同步計時器。
   @override
   void dispose() {
-    _syncTimer?.cancel();
+    stopAutoSync();
     super.dispose();
   }
 
-  /// 啟動定期同步，並立即向後端取得最新狀態。
+  /// 定時同步最新姿勢與通知，並以較低頻率更新當日統計。
   void startAutoSync({Duration interval = const Duration(seconds: 5)}) {
-    _syncTimer?.cancel();
+    stopAutoSync();
     _syncTimer = Timer.periodic(interval, (_) async {
+      if (_statsDay != _day) unawaited(_pullPostureToday());
       await _pullFromServer();
     });
-    _pullFromServer();
-  }
-
-  /// 單次同步後端資料，不變更定期同步計時器。
-  Future<void> refreshFromServer() async {
-    await _pullFromServer();
-  }
-
-  /// 依後端回傳順序取得最近三份週報。
-  Future<List<Map<String, dynamic>>> loadWeeklyReports() async {
-    final reports = await ApiService.getNotificationHistory(
-      kind: 'weekly',
-      limit: 3,
+    _todayTimer = Timer.periodic(
+      const Duration(seconds: 45),
+      (_) async => _pullPostureToday(),
     );
-    return reports
-        .map(
-          (report) => <String, dynamic>{
-            'kind': 'weekly',
-            'title': '週報',
-            'time': _notificationTime(report),
-            'message': report['message']?.toString() ?? '',
-            'color': const Color(0xFF2563EB),
-          },
-        )
-        .toList();
+    // 首次進入時立即取資料，畫面無須等到第一個同步週期。
+    _pullFromServer();
+    _pullPostureToday();
   }
 
-  /// 停止定期 API 輪詢，但保留目前畫面上的狀態。
+  Future<void> refreshFromServer() async {
+    await Future.wait([_pullFromServer(), _pullPostureToday()]);
+  }
+
   void stopAutoSync() {
+    // 取消計時器後，忽略已送出但尚未回來的同步結果。
+    _syncGeneration++;
+    _statusRequest = _historyRequest = null;
     _syncTimer?.cancel();
     _syncTimer = null;
+    _todayTimer?.cancel();
+    _todayTimer = null;
   }
 
-  /// 取得姿勢、座椅與通知資料，成功後通知監聽者更新畫面。
-  Future<void> _pullFromServer() async {
-    try {
-      // 取得最新姿勢歷史與通知歷史。
-      final history = await ApiService.getPostureHistory(limit: 100);
-      final notificationHistory = await ApiService.getNotificationHistory(
-        limit: 50,
-      );
-      final chairStatus = await ApiService.getChairStatus();
-      chairOnline = chairStatus?['online'] == true;
-      chairBattery = ChairBattery.fromJson(chairStatus?['battery']);
-      _applyPosturePayload(
-        chairOnline ? chairStatus! : const {'occupied': false},
-      );
+  /// 分鐘被截為零時由占比還原秒數，分數仍只採用原始分鐘。
+  static String durationText(Map<String, dynamic> row, double sitting) {
+    final minutes = row['minutes'];
+    final ratio = row['ratio'];
+    if (minutes is! num || !minutes.isFinite || minutes < 0) return '尚無資料';
+    final duration = minutes > 0
+        ? minutes
+        : ratio is num && ratio > 0 && ratio <= 1
+        ? ratio * sitting
+        : 0;
+    if (!duration.isFinite || duration <= 0 || duration > 1440) return '尚無資料';
+    final seconds = (duration * 60).round().clamp(1, 86400);
+    final time = seconds < 60
+        ? '$seconds秒'
+        : seconds % 60 == 0
+        ? '${seconds ~/ 60}分'
+        : '${seconds ~/ 60}分${seconds % 60}秒';
+    final count = row['episodes'] ?? row['records'];
+    return count is int && count >= 0
+        ? '$time・$count${row['episodes'] == null ? '筆' : '次'}'
+        : time;
+  }
 
-      // 歷史紀錄只用於歷史清單，即時狀態由座椅狀態決定。
-      if (history.isNotEmpty) {
-        postureHistory.clear();
+  // 每次僅採用後端當日快照，不依裝置時區或輪詢次數累加。
+  static int? _scoreForToday(Object? sitting, Object? rows) {
+    if (sitting is! num || !sitting.isFinite || sitting <= 0 || rows is! List) {
+      return null;
+    }
+    double normalMinutes = 0;
+    for (final row in rows) {
+      if (row is! Map) return null;
+      final code = row['posture'];
+      if (code is! String || code.trim().isEmpty) return null;
+      if (code == 'empty') continue;
+      if (ApiService.toPostureCode(code) != code) return null;
+      final minutes = row['minutes'];
+      if (minutes is! num || !minutes.isFinite || minutes < 0) return null;
+      if (code == 'normal') normalMinutes += minutes;
+    }
+    return (normalMinutes / sitting * 100).clamp(0, 100).round();
+  }
+
+  // 跨越台灣午夜時立即失效，避免前一天送出的回應回填。
+  DateTime Function() clock = DateTime.now;
+  int get _day =>
+      clock().toUtc().add(const Duration(hours: 8)).millisecondsSinceEpoch ~/
+      Duration.millisecondsPerDay;
+  int? _statsDay;
+  int _todayRequest = 0;
+  Future<void> _pullPostureToday() async {
+    final day = _day;
+    if (_statsDay != day) {
+      _statsDay = day;
+      _dailyScore = null;
+      todayPostures = [];
+      sittingMinutes = 0;
+    }
+    final request = ++_todayRequest;
+    final generation = _syncGeneration;
+    final data = await ApiService.getPostureToday();
+    if (generation != _syncGeneration || request != _todayRequest) return;
+    if (day != _day) return _pullPostureToday();
+    final sitting = data?['sitting_minutes'];
+    final postures = data?['postures'];
+    _dailyScore = _scoreForToday(sitting, postures);
+
+    sittingMinutes = sitting is num && sitting.isFinite && sitting > 0
+        ? sitting.toDouble()
+        : 0;
+    todayPostures = [];
+    if (postures is List && sittingMinutes > 0) {
+      for (final row in postures.whereType<Map<String, dynamic>>()) {
+        final code = row['posture'];
+        if (code is! String ||
+            code == 'empty' ||
+            ApiService.toPostureCode(code) != code) {
+          continue;
+        }
+        final minutes = row['minutes'] ?? 0;
+        final ratio =
+            row['ratio'] ?? (minutes is num ? minutes / sittingMinutes : null);
+        if (minutes is! num ||
+            !minutes.isFinite ||
+            minutes < 0 ||
+            ratio is! num ||
+            !ratio.isFinite ||
+            ratio <= 0 ||
+            ratio > 1) {
+          continue;
+        }
+        todayPostures.add({
+          ...row,
+          'ratio': ratio.toDouble(),
+          'minutes': minutes,
+        });
       }
+    }
+    notifyListeners();
+  }
+
+  int _weeklyRequest = 0;
+  Future<List<Map<String, dynamic>>> getRecentWeeklyReports() async {
+    final identity = _identity;
+    final request = ++_weeklyRequest;
+    const count = 3;
+    final response = await ApiService.getNotificationHistory(
+      limit: count,
+      kind: 'weekly',
+    );
+    // 部分後端會忽略 kind。先去重再判斷筆數，避免重複週報擠掉其他週次。
+    final unique = <String, Map<String, dynamic>>{};
+    void collect(List<Map<String, dynamic>>? items) {
+      if (items == null) return;
+      for (final item in items) {
+        if (item['kind'] != 'weekly') continue;
+        final key =
+            item['week_start']?.toString() ??
+            item['id']?.toString() ??
+            [
+              item['timestamp'] ?? item['updated_at'] ?? item['time'],
+              item['message'] ?? item['content'],
+            ].join('|');
+        unique.putIfAbsent(key, () => item);
+      }
+    }
+
+    collect(response);
+    if (unique.length < count) {
+      final extra = await ApiService.getNotificationHistory(limit: 200);
+      if (identity != _identity || request != _weeklyRequest) return [];
+      weeklyError = extra == null && (response == null || _weekly.isNotEmpty);
+      if (weeklyError) return _weekly;
+      collect(extra);
+    }
+    if (identity != _identity || request != _weeklyRequest) return [];
+    weeklyError = false;
+    final reports = unique.values.toList();
+    final dates = {
+      for (final report in reports)
+        report: DateTime.tryParse(
+          (report['timestamp'] ?? report['updated_at'] ?? report['time'] ?? '')
+              .toString(),
+        ),
+    };
+    if (dates.values.every((date) => date != null)) {
+      reports.sort((a, b) => dates[b]!.compareTo(dates[a]!));
+    }
+    return _weekly = reports.take(count).map(_notificationEntry).toList();
+  }
+
+  Future<void> _pullFromServer() async {
+    final generation = _syncGeneration;
+    await Future.wait([
+      _statusRequest ??= _pullStatus(generation).whenComplete(() {
+        if (generation == _syncGeneration) _statusRequest = null;
+      }),
+      _historyRequest ??= _pullHistory(generation).whenComplete(() {
+        if (generation == _syncGeneration) _historyRequest = null;
+      }),
+    ]);
+  }
+
+  Future<void> _pullStatus(int generation) async {
+    try {
+      final device = await ApiService.getSavedChairId();
+      final status = await ApiService.getChairStatus(deviceId: device);
+      if (device != await ApiService.getSavedChairId() ||
+          generation != _syncGeneration) {
+        return;
+      }
+      if (_device != device) {
+        _device = device;
+        lastBackendSyncAt = null;
+        sessionOpenedAt = null;
+      }
+      offline = status?['online'] == false;
+      chairOnline = status?['online'] == true;
+      syncFailed = !chairOnline && !offline;
+      chairBattery = null;
+      if (status != null) {
+        final source = {...status, ..._postureSource(status)};
+        for (final field in ['last_seen', 'timestamp', 'updated_at']) {
+          final time = DateTime.tryParse(source[field]?.toString() ?? '');
+          if (time != null) {
+            lastBackendSyncAt = time.toLocal();
+            break;
+          }
+        }
+        if (chairOnline) {
+          chairBattery = ChairBattery.fromJson(status['battery']);
+          _applyPosturePayload(
+            _occupancyFrom(status) == false
+                ? const {'posture': 'empty'}
+                : source,
+          );
+        }
+      }
+    } catch (error) {
+      if (generation != _syncGeneration) return;
+      chairOnline = offline = false;
+      syncFailed = true;
+      debugPrint('Chair status: $error');
+    }
+    if (!chairOnline) {
+      _applyPosturePayload(const {'posture': 'empty'});
+      chairBattery = null;
+    }
+    notifyListeners();
+  }
+
+  Future<void> _pullHistory(int generation) async {
+    try {
+      final (history, notificationHistory) = await (
+        ApiService.getPostureHistory(limit: 100),
+        ApiService.getNotificationHistory(limit: 50),
+      ).wait;
+      if (generation != _syncGeneration) return;
+      if (history.isNotEmpty) postureHistory.clear();
       for (final item in history) {
         final label =
-            item['posture'] as String? ?? item['label'] as String? ?? '未知';
-        final score = ApiService.toScore(label);
+            item['posture']?.toString() ?? item['label']?.toString() ?? '未知';
+        final score = item['score'];
         final isGood = label == 'normal' || label == '姿勢正常';
         final parsedTime = DateTime.tryParse(
-          item['timestamp']?.toString() ?? '',
+          (item['timestamp'] ?? item['updated_at'] ?? '').toString(),
         )?.toLocal();
         postureHistory.add({
           'code': label,
@@ -220,72 +397,101 @@ class ChairSyncController extends ChangeNotifier {
               ApiService.toDisplayName(label),
           'score': score,
           'isGood': isGood,
-          'time': parsedTime ?? DateTime.now(),
+          'time': parsedTime,
         });
       }
 
-      lastBackendSyncAt = DateTime.now();
+      notificationError = notificationHistory == null;
+      if (notificationHistory == null) {
+        notifyListeners();
+        return;
+      }
+      final seen = <String>{};
 
-      // 依後端歷史清單更新通知。
+      // 同一批紀錄先去重，再比對先前收到的通知，以免輪詢時重複提醒。
       notifications.clear();
       for (final n in notificationHistory) {
         final notificationId = n['id']?.toString();
+        final key =
+            notificationId ??
+            [
+              n['kind'],
+              n['timestamp'] ?? n['updated_at'] ?? n['time'],
+              n['device_id'],
+              n['posture'],
+              n['message'] ?? n['content'],
+              n['reason'],
+            ].join('|');
+        if (!seen.add(key)) continue;
         final isNewAutoCheckout =
             _notificationHistoryLoaded &&
             n['kind']?.toString() == 'auto_checkout' &&
             notificationId != null &&
             !_knownNotificationIds.contains(notificationId);
-        final displayPosture = _notificationPostureLabel(n);
-        final kind = n['kind']?.toString() ?? 'posture';
-        final isWeekly = kind == 'weekly';
-        final title = isWeekly ? '週報' : displayPosture;
-        final message = _notificationMessage(n, displayPosture);
-        final time = _notificationTime(n);
-        final color = isWeekly
-            ? const Color(0xFF2563EB)
-            : ApiService.postureColor(displayPosture);
-        notifications.add({
-          'id': notificationId,
-          'title': title,
-          'time': time.isNotEmpty ? time : _formatNow(),
-          'message': message,
-          'kind': kind,
-          'icon': Icons.notifications_active_rounded,
-          'color': color,
-        });
-        if (notificationId != null) {
-          _knownNotificationIds.add(notificationId);
-        }
+        notifications.add(_notificationEntry(n));
+        _knownNotificationIds.add(key);
         if (isNewAutoCheckout) {
           unawaited(
             showBrowserNotification(
-              '智慧座椅自动离座',
-              n['message']?.toString() ?? '请回到 App 重新入座。',
+              '智慧座椅自動離座',
+              n['message']?.toString() ?? '請回到 App 重新入座。',
             ),
           );
         }
       }
+      if (notifications.every((n) => n['date'] is DateTime)) {
+        notifications.sort(
+          (a, b) => (b['date'] as DateTime).compareTo(a['date']),
+        );
+      }
       _notificationHistoryLoaded = true;
 
       notifyListeners();
-    } catch (_) {
-      // 網路要求失敗時保留目前狀態。
+    } catch (error) {
+      // 舊工作階段可能已經登出或切換座椅。
+      if (generation != _syncGeneration) return;
+      notificationError = true;
+      debugPrint('同步歷史紀錄失敗：$error');
+      notifyListeners();
     }
   }
 
-  /// 後端未提供時間戳記時，使用本機時間產生通知時間文字。
-  String _formatNow() {
-    final now = TimeOfDay.now();
-    return '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+  Map<String, dynamic> _notificationEntry(Map<String, dynamic> item) {
+    final displayPosture = _notificationPostureLabel(item);
+    final kind = item['kind']?.toString() ?? 'posture';
+    final isWeekly = kind == 'weekly';
+    final time = _notificationTime(item);
+    return {
+      'id': item['id']?.toString(),
+      'title': isWeekly
+          ? '週報'
+          : kind == 'auto_checkout'
+          ? '自動離座'
+          : displayPosture,
+      'chair': item['chair_name'] ?? item['device_name'] ?? item['device_id'],
+      'date': DateTime.tryParse(
+        (item['timestamp'] ?? item['updated_at'] ?? item['time'] ?? '')
+            .toString(),
+      )?.toLocal(),
+      'time': time.isNotEmpty ? time : '時間未知',
+      'message': _notificationMessage(item, displayPosture),
+      'kind': kind,
+      'icon': Icons.notifications_active_rounded,
+      'color': isWeekly
+          ? const Color(0xFF2563EB)
+          : ApiService.postureColor(displayPosture),
+    };
   }
 
   /// 將後端不同格式的姿勢欄位轉為控制器狀態並更新計時資訊。
   void _applyPosturePayload(Map<String, dynamic> payload) {
-    final source = _postureSource(payload);
+    final source = {...payload, ..._postureSource(payload)};
     final backendDisplay = source['posture_display']?.toString().trim();
     final occupied = _occupancyFrom(payload) ?? _occupancyFrom(source);
-    final occupiedBySomeoneElse = occupied == true && payload['mine'] == false;
-    final code = occupiedBySomeoneElse ? '' : _postureCodeFrom(source, occupied);
+    final occupiedBySomeoneElse = occupied != false && source['mine'] == false;
+    final code = occupiedBySomeoneElse
+        ? ''
+        : _postureCodeFrom(source, occupied);
     final displayName = occupiedBySomeoneElse
         ? '使用中'
         : code == 'empty'
@@ -295,7 +501,7 @@ class ChairSyncController extends ChangeNotifier {
         : backendDisplay?.isNotEmpty == true
         ? backendDisplay!
         : ApiService.toDisplayName(code);
-    final score = ApiService.toScore(code);
+
     final isSedentary =
         code == 'sedentary' ||
         displayName.contains('久坐') ||
@@ -305,13 +511,15 @@ class ChairSyncController extends ChangeNotifier {
 
     postureCode = code;
     postureLabel = displayName;
-    postureScore = score;
+
     isGoodPosture = code == 'normal' || displayName == '姿勢正常';
-    latestAdvice = _cleanAdviceText(
-      source['physio_advice']?.toString() ??
-          source['advice']?.toString() ??
-          (isGoodPosture ? '目前姿勢良好，請繼續維持。' : '請依照後端建議調整姿勢。'),
-    );
+    latestAdvice = code.isEmpty || code == 'empty'
+        ? ''
+        : _cleanAdviceText(
+            source['physio_advice']?.toString() ??
+                source['advice']?.toString() ??
+                (isGoodPosture ? '目前姿勢良好，請繼續維持。' : '請依照後端建議調整姿勢。'),
+          );
 
     if (code == 'empty') {
       sessionOpenedAt = null;
@@ -348,12 +556,12 @@ class ChairSyncController extends ChangeNotifier {
   String _postureCodeFrom(Map<String, dynamic> payload, Object? occupied) {
     if (occupied == false) return 'empty';
     if (payload.containsKey('posture') && payload['posture'] == null) {
-      return occupied == true ? '' : 'empty';
+      return '';
     }
 
     for (final key in [
-      'posture_display',
       'posture',
+      'posture_display',
       'posture_code',
       'current_posture',
       'status',
@@ -365,11 +573,11 @@ class ChairSyncController extends ChangeNotifier {
       final code = ApiService.toPostureCode(value);
       if (code != null) return code;
       if (value == 'unoccupied' || value == 'none' || value == 'no_data') {
-        return occupied == true ? '' : 'empty';
+        return '';
       }
     }
 
-    return occupied == true ? '' : 'empty';
+    return '';
   }
 
   /// 從結構化或舊版通知資料中擷取可讀的姿勢名稱。
@@ -378,10 +586,7 @@ class ChairSyncController extends ChangeNotifier {
       final raw = item[key]?.toString().trim();
       if (raw != null && raw.isNotEmpty) {
         final displayName = ApiService.toDisplayName(raw);
-        if (displayName != '姿勢正常' &&
-            displayName != 'normal' &&
-            displayName != 'notification' &&
-            displayName != 'alert') {
+        if (displayName != 'notification' && displayName != 'alert') {
           return displayName;
         }
       }
@@ -407,25 +612,24 @@ class ChairSyncController extends ChangeNotifier {
     return '姿勢提醒';
   }
 
-  /// 整理後端通知文字；沒有訊息時提供預設內容。
   String _notificationMessage(Map<String, dynamic> item, String postureLabel) {
+    final reason = item['reason']?.toString().trim();
     final message =
         item['message']?.toString().trim() ??
         item['content']?.toString().trim() ??
         item['description']?.toString().trim();
     if (message != null && message.isNotEmpty) {
-      final cleaned = message
-          .replaceAll('通知', '提醒')
-          .replaceAll(RegExp(r'^坐姿提醒\s*[:：]\s*'), '');
-      return '坐姿提醒：$cleaned';
+      return message;
     }
-
-    return '坐姿提醒：$postureLabel，請調整坐姿。';
+    return reason ?? postureLabel;
   }
 
-  /// 今天的時間只顯示時分，其他日期則同時顯示日期與時間。
   String _notificationTime(Map<String, dynamic> item) {
-    final raw = item['timestamp']?.toString() ?? item['time']?.toString() ?? '';
+    final raw =
+        item['timestamp']?.toString() ??
+        item['updated_at']?.toString() ??
+        item['time']?.toString() ??
+        '';
     if (raw.isEmpty) return '';
 
     final parsed = DateTime.tryParse(raw)?.toLocal();

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -36,6 +37,190 @@ class _GardenController extends WellnessController {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('同時更新只查一次花園，切換帳號後忽略舊回應', () async {
+    SharedPreferences.setMockInitialValues({'auth_token': 'test-token'});
+    final controller = WellnessController();
+    addTearDown(controller.dispose);
+    final started = Completer<void>();
+    final old = Completer<http.Response>();
+    var calls = 0;
+    final client = MockClient((request) async {
+      if (!request.url.path.endsWith('/wellness/garden')) {
+        return http.Response('[]', 200);
+      }
+      calls++;
+      if (calls == 1) {
+        started.complete();
+        return old.future;
+      }
+      return http.Response('{"points":35,"level":1,"streak":2}', 200);
+    });
+    await http.runWithClient(() async {
+      final pending = Future.wait([
+        controller.refreshGarden(),
+        controller.refreshGarden(),
+      ]);
+      await started.future;
+      await controller.initialize('bob');
+      old.complete(http.Response('{"points":125,"level":2,"streak":8}', 200));
+      await pending;
+      expect(calls, 2);
+      expect(controller.points, 35);
+      expect(controller.level, 1);
+      expect(controller.streak, 2);
+      await controller.refreshGarden();
+      expect(calls, 3);
+    }, () => client);
+  });
+
+  // 有無 AI 推薦動作都必須保留後端指定的每日任務和總分。
+  for (final hasPosture in [false, true]) {
+    test('daily tasks retain server points with posture=$hasPosture', () async {
+      SharedPreferences.setMockInitialValues({'auth_token': 'test-token'});
+      final controller = WellnessController();
+      addTearDown(controller.dispose);
+      final submissions = <int>[];
+      var points = 0;
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/agent/stretch-plan')) {
+          return http.Response(
+            jsonEncode({
+              'recommended_exercises': hasPosture
+                  ? [
+                      {'id': 99},
+                    ]
+                  : [],
+              'tasks': [
+                {'id': 1, 'video_url': 'https://youtu.be/first'},
+                {
+                  'id': 2,
+                  'video_url': '',
+                  'youtube_url': 'https://youtu.be/second',
+                },
+                {'id': 3, 'video_url': 'javascript:invalid'},
+              ],
+            }),
+            200,
+          );
+        }
+        if (request.method == 'POST' &&
+            request.url.path.endsWith('/wellness/complete')) {
+          submissions.add(jsonDecode(request.body)['exercise_id'] as int);
+          points = 20;
+          return http.Response(
+            jsonEncode({
+              'garden': {'points': points},
+            }),
+            201,
+          );
+        }
+        if (request.url.path.endsWith('/wellness/garden')) {
+          return http.Response(
+            jsonEncode({
+              'points': points,
+              'level': 5,
+              'level_size': 80,
+              'points_in_level': 12,
+              'streak': 9,
+            }),
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      });
+      await http.runWithClient(() async {
+        await controller.initialize('alice');
+        controller.setAiAdviceTasks([
+          {'id': 1},
+        ]);
+        expect(controller.tasks.map((task) => task.exerciseId), [1, 2, 3]);
+        expect(controller.tasks.map((task) => task.videoUrl), [
+          Uri.parse('https://youtu.be/first'),
+          Uri.parse('https://youtu.be/second'),
+          null,
+        ]);
+        expect(await controller.completeTask(controller.tasks.first), isTrue);
+        expect(submissions, [1]);
+        expect(controller.points, 20);
+        expect(controller.records.first.points, 0);
+        expect(await controller.completeTask(controller.tasks.first), isFalse);
+        expect(submissions, [1]);
+        await controller.refreshHistory();
+        expect(controller.level, 5);
+        expect(controller.pointsInLevel, 12);
+        expect(controller.levelSize, 80);
+        expect(controller.growthProgress, 0.15);
+        expect(controller.streak, 9);
+        await controller.refreshGarden();
+        expect(controller.points, 20);
+      }, () => client);
+    });
+  }
+
+  test(
+    'garden follows first bonus, level change and daily deduplication',
+    () async {
+      SharedPreferences.setMockInitialValues({'auth_token': 'test-token'});
+      final controller = WellnessController();
+      addTearDown(controller.dispose);
+      var posts = 0;
+      final client = MockClient((request) async {
+        if (request.url.path.endsWith('/agent/stretch-plan')) {
+          return http.Response('[{"id":1},{"id":2}]', 200);
+        }
+        if (request.url.path.endsWith('/wellness/complete')) {
+          posts++;
+          return http.Response('{}', 201);
+        }
+        if (request.url.path.endsWith('/wellness/garden')) {
+          return http.Response(
+            jsonEncode({
+              'points': [90, 105, 115][posts],
+              'level': [1, 2, 2][posts],
+              'points_in_level': [90, 5, 15][posts],
+              'level_size': 100,
+              'streak': posts == 0 ? 0 : 3,
+            }),
+            200,
+          );
+        }
+        return http.Response('[]', 200);
+      });
+      await http.runWithClient(() async {
+        await controller.initialize('alice');
+        final tasks = controller.tasks;
+        expect(
+          await Future.wait([
+            controller.completeTask(tasks.first),
+            controller.completeTask(tasks.first),
+          ]),
+          [true, false],
+        );
+        expect(controller.records.first.points, 15);
+        expect(controller.level, 2);
+        expect(await controller.completeTask(tasks.first), isFalse);
+        expect(await controller.completeTask(tasks.last), isTrue);
+        expect(controller.records.first.points, 10);
+        expect(controller.points, 115);
+        expect(controller.pointsInLevel, 15);
+        expect(controller.streak, 3);
+        expect(posts, 2);
+      }, () => client);
+    },
+  );
+
+  test('garden progress stays scoped to the current account', () async {
+    SharedPreferences.setMockInitialValues({'wellness_alice_points': 80});
+    final controller = WellnessController();
+    addTearDown(controller.dispose);
+
+    await controller.initialize('alice');
+    expect(controller.points, 80);
+    await controller.initialize('bob');
+    expect(controller.points, 0);
+    await controller.initialize('alice');
+    expect(controller.points, 80);
+  });
 
   testWidgets('推薦卡和三項每日任務均可觀看影片，包含已完成項目', (tester) async {
     await tester.binding.setSurfaceSize(const Size(360, 2200));

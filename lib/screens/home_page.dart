@@ -49,7 +49,6 @@ class _HomePageState extends State<HomePage> {
   /// 重新載入帳號狀態，並忽略較早請求所回傳的過期資料。
   Future<void> _refreshAuthState() async {
     final refreshVersion = ++_authRefreshVersion;
-    final wasLoggedIn = _isLoggedIn;
     final loggedIn = await ApiService.isLoggedIn();
     final email = await ApiService.getUserEmail();
     final chairId = loggedIn ? await ApiService.getSavedChairId() : null;
@@ -66,12 +65,8 @@ class _HomePageState extends State<HomePage> {
       if (loggedIn && chairId != null && chairId.isNotEmpty) {
         widget.chairSyncController.startSession();
         widget.chairSyncController.startAutoSync();
-      } else if (!loggedIn && wasLoggedIn) {
-        widget.chairSyncController.stopSession();
-        widget.chairSyncController.stopAutoSync();
       }
-    }
-    if (refreshVersion == _authRefreshVersion) {
+      // 只在本頁仍有效時切換花園帳號，避免舊請求重新載入上一位使用者。
       await widget.wellnessController.initialize(email);
     }
   }
@@ -114,7 +109,6 @@ class _HomePageState extends State<HomePage> {
 
     await ApiService.logout();
     if (!mounted) return;
-    widget.chairSyncController.stopSession();
     widget.chairSyncController.clearUserData();
     _showMsg('已登出');
     await _refreshAuthState();
@@ -123,8 +117,6 @@ class _HomePageState extends State<HomePage> {
   /// 刪除帳號後停止同步並重設記憶體中的資料。
   Future<void> _accountDeleted() async {
     if (!mounted) return;
-    widget.chairSyncController.stopSession();
-    widget.chairSyncController.stopAutoSync();
     widget.chairSyncController.clearUserData();
     _showMsg('帳號已刪除');
     await _refreshAuthState();

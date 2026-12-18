@@ -641,6 +641,8 @@ class _SettingPageState extends State<SettingPage> {
       }
       final selectedId = await _showChairPicker(onlineChairs);
       if (!mounted || selectedId == null) return;
+      // 先讓舊座椅的輪詢失效，避免較晚回傳的狀態覆蓋新座椅。
+      widget.chairSyncController.resetChairStatus();
       await ApiService.saveChairId(selectedId);
       if (!mounted) return;
       setState(() => _savedChairId = selectedId);
@@ -940,7 +942,7 @@ class _SettingPageState extends State<SettingPage> {
                 accent: const Color(0xFF16A34A),
                 children: [
                   Text(
-                    '目前 Lv.${wellness.level}，已累積 ${wellness.points} 點能量，連續完成 ${wellness.streak} 天。',
+                    '目前 Lv.${wellness.level ?? '—'}，已累積 ${wellness.points} 點能量，連續完成 ${wellness.streak} 天。',
                     style: const TextStyle(
                       color: Color(0xFF166534),
                       fontWeight: FontWeight.w700,

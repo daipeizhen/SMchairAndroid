@@ -98,7 +98,8 @@ class _HealthGardenPageState extends State<HealthGardenPage>
         ),
       ),
     );
-    if (feedback == null) return;
+    if (!mounted || feedback == null) return;
+    final previousPoints = widget.controller.points;
     final completed = await widget.controller.completeTask(
       task,
       feedback: feedback,
@@ -108,7 +109,9 @@ class _HealthGardenPageState extends State<HealthGardenPage>
       SnackBar(
         content: Text(
           completed
-              ? '任務完成，花園獲得成長能量！'
+              ? widget.controller.points > previousPoints
+                    ? '任務完成，花園獲得成長能量！'
+                    : '任務已完成。'
               : widget.controller.isCompletedToday(task.id)
               ? '今天已完成這個任務，明天再來一次。'
               : '目前無法記錄，請稍後再試',
@@ -241,12 +244,12 @@ class _HealthGardenPageState extends State<HealthGardenPage>
   /// 顯示花園等級、點數、連續天數與目前成長動畫。
   Widget _gardenHeader(WellnessController controller) {
     final progress = controller.growthProgress;
-    final gardenLevel = controller.level.clamp(1, 4);
-    final stage = controller.level >= 4
+    final gardenLevel = (controller.level ?? 1).clamp(1, 4);
+    final stage = gardenLevel >= 4
         ? '療癒森林'
-        : controller.level >= 3
+        : gardenLevel >= 3
         ? '茂盛花園'
-        : controller.level >= 2
+        : gardenLevel >= 2
         ? '成長花圃'
         : '初生種子';
     return Container(
@@ -278,7 +281,7 @@ class _HealthGardenPageState extends State<HealthGardenPage>
                     ),
                   ),
                   Text(
-                    'Lv.${controller.level}',
+                    'Lv.${controller.level ?? '—'}',
                     style: const TextStyle(
                       color: Color(0xFFD9F99D),
                       fontSize: 18,
@@ -330,7 +333,7 @@ class _HealthGardenPageState extends State<HealthGardenPage>
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${controller.pointsInLevel}/100 成長能量',
+                          '${controller.pointsInLevel ?? '—'}/${controller.levelSize ?? '—'} 成長能量',
                           style: const TextStyle(
                             color: Colors.white,
                             fontWeight: FontWeight.w800,
@@ -408,9 +411,9 @@ class _HealthGardenPageState extends State<HealthGardenPage>
       // 平台可能在找不到可開啟連結的應用程式時拋出例外。
     }
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('無法開啟 YouTube 影片，請稍後再試。')),
-    );
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('無法開啟 YouTube 影片，請稍後再試。')));
   }
 
   Widget _videoButton(Uri url) => TextButton.icon(

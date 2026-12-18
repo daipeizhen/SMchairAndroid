@@ -47,7 +47,7 @@ class WellnessController extends ChangeNotifier {
       description: '離開座位走動一下，讓久坐狀態重新開始。',
       postureCode: 'sedentary',
       durationSeconds: 60,
-      points: 15,
+      points: 10,
     ),
     WellnessTask(
       id: 'posture-check',
@@ -55,11 +55,16 @@ class WellnessController extends ChangeNotifier {
       description: '確認腳掌、骨盆、肩膀與頭部位於同一條穩定軸線。',
       postureCode: 'normal',
       durationSeconds: 30,
-      points: 8,
+      points: 10,
     ),
   ];
 
   String _scope = 'guest';
+  int _scopeVersion = 0;
+  int? totalCompletions;
+  int? activeDays;
+  Object? completedToday;
+  String? _completionDay;
   int points = 0;
   int streak = 0;
   String? activeTaskId;
@@ -76,11 +81,17 @@ class WellnessController extends ChangeNotifier {
     );
   }
 
-  int get level => (points ~/ 100) + 1;
+  int? level;
+  int? pointsInLevel;
+  int? levelSize;
+  int _gardenRevision = 0;
+  bool _submitting = false;
 
-  int get pointsInLevel => points % 100;
-
-  double get growthProgress => pointsInLevel / 100;
+  double get growthProgress {
+    final size = levelSize;
+    if (size == null || size <= 0) return 0;
+    return ((pointsInLevel ?? 0) / size).clamp(0.0, 1.0);
+  }
 
   /// 依姿勢代碼選取任務；找不到對應項目時使用姿勢覺察任務。
   WellnessTask taskForPosture(String postureCode) {
@@ -137,7 +148,13 @@ class WellnessController extends ChangeNotifier {
 
   /// 檢查今天是否已有相同任務的完成紀錄。
   bool isCompletedToday(String taskId) {
-    final today = _dateKey(DateTime.now());
+    final today = _todayKey;
+    final completed = completedToday;
+    if (_completionDay == today &&
+        completed is List &&
+        completed.any((id) => id.toString() == taskId)) {
+      return true;
+    }
     return records.any(
       (record) => record.taskId == taskId && record.dateKey == today,
     );
@@ -146,19 +163,32 @@ class WellnessController extends ChangeNotifier {
   /// 切換帳號範圍並重設狀態，再載入本機與後端資料。
   Future<void> initialize(String? userScope) async {
     final nextScope = userScope?.trim().toLowerCase();
-    _scope = nextScope == null || nextScope.isEmpty ? 'guest' : nextScope;
-    points = 0;
-    streak = 0;
-    activeTaskId = null;
-    latestFeedback = null;
-    records.clear();
-    _dailyTasks = const [];
-    _aiAdviceTaskKeys.clear();
-    notifyListeners();
+    final scope = nextScope == null || nextScope.isEmpty ? 'guest' : nextScope;
+    final version = ++_scopeVersion;
+    _gardenRequest = null;
+    if (_scope != scope) {
+      // 切換使用者時先清掉舊資料，並忽略上一個帳號的非同步結果。
+      _scope = scope;
+      totalCompletions = activeDays = null;
+      completedToday = _completionDay = null;
+      points = 0;
+      streak = 0;
+      level = pointsInLevel = levelSize = null;
+      activeTaskId = null;
+      latestFeedback = null;
+      records.clear();
+      _dailyTasks = const [];
+      _aiAdviceTaskKeys.clear();
+    }
 
     final prefs = await SharedPreferences.getInstance();
-    points = prefs.getInt(_key('points')) ?? 0;
-    streak = prefs.getInt(_key('streak')) ?? 0;
+    if (version != _scopeVersion) return;
+    // 登入後先讀取本機快取，避免畫面短暫顯示為零進度。
+    points = prefs.getInt(_key('points')) ?? points;
+    streak = prefs.getInt(_key('streak')) ?? streak;
+    level = prefs.getInt(_key('level'));
+    pointsInLevel = prefs.getInt(_key('points_in_level'));
+    levelSize = prefs.getInt(_key('level_size'));
     final savedTaskId = prefs.getString(_key('activeTaskId'));
     activeTaskId = savedTaskId == null || savedTaskId.isEmpty
         ? null
@@ -167,54 +197,89 @@ class WellnessController extends ChangeNotifier {
     records
       ..clear()
       ..addAll(_decodeRecords(prefs.getString(_key('records'))));
-    _recalculateStreak();
-    notifyListeners();
     await _loadDailyTasks();
+    if (version != _scopeVersion) return;
     await _loadWellnessHistory();
-    final garden = await ApiService.getWellnessGarden();
-    if (garden != null) _applyGarden(garden);
-    await _persist();
-    notifyListeners();
+    if (version != _scopeVersion) return;
+    await refreshGarden();
   }
 
-  /// 重新取得每日任務計畫，更新後通知畫面重新建置。
+  @override
+  void dispose() {
+    _scopeVersion++;
+    super.dispose();
+  }
+
+  // 完成任務的回應可能只包含部分欄位；先套用已回傳的值，再查詢完整花園。
+  void _applyGarden(Map<String, dynamic> garden) {
+    int? count(String key) {
+      final value = garden[key];
+      return value is num &&
+              value.isFinite &&
+              value >= 0 &&
+              value == value.truncate()
+          ? value.toInt()
+          : null;
+    }
+
+    points = count('points') ?? points;
+    streak = count('streak') ?? streak;
+    final nextLevel = count('level');
+    if (nextLevel != null && nextLevel > 0) level = nextLevel;
+    pointsInLevel = count('points_in_level') ?? pointsInLevel;
+    final size = count('level_size');
+    if (size != null && size > 0) levelSize = size;
+    totalCompletions = count('total_completions') ?? totalCompletions;
+    activeDays = count('active_days') ?? activeDays;
+    if (garden['completed_today'] != null) {
+      completedToday = garden['completed_today'];
+      _completionDay = _todayKey;
+    }
+  }
+
   Future<void> refreshDailyTasks() async {
+    final version = _scopeVersion;
     await _loadDailyTasks(force: true);
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
   }
 
-  /// 合併本機與後端完成紀錄，並重新計算連續天數。
   Future<void> refreshHistory() async {
+    final version = _scopeVersion;
     final prefs = await SharedPreferences.getInstance();
+    if (version != _scopeVersion) return;
     records
       ..clear()
       ..addAll(_decodeRecords(prefs.getString(_key('records'))));
     await _loadWellnessHistory();
+    if (version != _scopeVersion) return;
+    await refreshGarden();
+  }
+
+  /// 相同帳號的並行查詢共用請求，完成任務後舊快照不得覆蓋新積分。
+  Future<void>? _gardenRequest;
+  Future<void> refreshGarden() {
+    final version = _scopeVersion;
+    final revision = _gardenRevision;
+    return _gardenRequest ??= _syncGarden(version, revision).whenComplete(() {
+      if (version == _scopeVersion && revision == _gardenRevision) {
+        _gardenRequest = null;
+      }
+    });
+  }
+
+  Future<void> _syncGarden(int version, int revision) async {
     final garden = await ApiService.getWellnessGarden();
-    if (garden != null) _applyGarden(garden);
-    _recalculateStreak();
-    await _persist();
-    notifyListeners();
-  }
-
-  /// 更新後端管理的點數與連續天數，不覆蓋本機任務紀錄。
-  Future<void> refreshGarden() async {
-    final garden = await ApiService.getWellnessGarden();
+    if (version != _scopeVersion || revision != _gardenRevision) return;
     if (garden != null) _applyGarden(garden);
     await _persist();
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
   }
 
-  /// 套用後端回傳的統計值；欄位缺漏時保留目前本機數值。
-  void _applyGarden(Map<String, dynamic> garden) {
-    points = (garden['points'] as num?)?.toInt() ?? points;
-    streak = (garden['streak'] as num?)?.toInt() ?? streak;
-  }
-
-  /// 優先使用今天有效的快取，否則取得後端計畫或載入預設任務。
   Future<void> _loadDailyTasks({bool force = false}) async {
+    final version = _scopeVersion;
     final prefs = await SharedPreferences.getInstance();
-    final today = _dateKey(DateTime.now());
+    if (version != _scopeVersion) return;
+    final today = _todayKey;
     if (!force && prefs.getString(_key('dailyTasksDateV2')) == today) {
       final cached = prefs.getString(_key('dailyTasks'));
       if (cached != null && cached.isNotEmpty) {
@@ -229,20 +294,26 @@ class WellnessController extends ChangeNotifier {
             if (_dailyTasks.isNotEmpty) return;
           }
         } on FormatException {
-          // 快取格式錯誤時，改為重新取得任務計畫。
+          // 快取格式不正確時，重新向後端取得任務。
         }
       }
     }
 
     final exercises = await ApiService.getStretchPlan();
+    if (version != _scopeVersion) return;
     if (exercises.isEmpty) {
-      _dailyTasks = const [];
+      if (!force) _dailyTasks = const [];
       return;
     }
 
-    _dailyTasks = exercises.map(_taskFromExercise).toList();
-    await prefs.setString(_key('dailyTasksDateV2'), today);
-    await prefs.setString(_key('dailyTasks'), jsonEncode(exercises));
+    _dailyTasks = exercises.take(3).map(_taskFromExercise).toList();
+    await Future.wait([
+      prefs.setString(
+        _key('dailyTasks'),
+        jsonEncode(exercises.take(3).toList()),
+      ),
+      prefs.setString(_key('dailyTasksDateV2'), today),
+    ]);
   }
 
   /// 將後端伸展項目的資料格式轉換為應用程式的任務模型。
@@ -291,8 +362,11 @@ class WellnessController extends ChangeNotifier {
 
   /// 匯入後端完成紀錄，並略過本機已有的重複項目。
   Future<void> _loadWellnessHistory() async {
+    final version = _scopeVersion;
     if (!await ApiService.isLoggedIn()) return;
+    if (version != _scopeVersion) return;
     final history = await ApiService.getWellnessHistory();
+    if (version != _scopeVersion) return;
     for (final item in history) {
       final exerciseId = item['exercise_id']?.toString();
       final date = item['date']?.toString();
@@ -310,34 +384,67 @@ class WellnessController extends ChangeNotifier {
               DateTime.tryParse(item['completed_at']?.toString() ?? '') ??
               DateTime.now(),
           feedback: item['feedback']?.toString() ?? '',
-          points: 0,
+          points: item['points'] is int && item['points'] >= 0
+              ? item['points']
+              : 0,
         ),
       );
     }
-    _recalculateStreak();
   }
 
-  /// 在任務完成流程開始前，儲存使用者目前選取的任務。
   Future<void> acceptTask(WellnessTask task) async {
+    final version = _scopeVersion;
     activeTaskId = task.id;
     await _persist();
-    notifyListeners();
+    if (version == _scopeVersion) notifyListeners();
   }
 
-  /// 每項任務每天只記錄一次，完成後套用後端回傳的獎勵。
+  /// 同一時間僅允許一次提交，成功後由後端花園快照決定獎勵。
   Future<bool> completeTask(WellnessTask task, {String feedback = '完成'}) async {
+    if (_submitting) return false;
+    _submitting = true;
+    try {
+      return await _submitTask(task, feedback);
+    } finally {
+      _submitting = false;
+    }
+  }
+
+  Future<bool> _submitTask(WellnessTask task, String feedback) async {
     final exerciseId = task.exerciseId;
     if (exerciseId == null || isCompletedToday(task.id)) return false;
+    final version = _scopeVersion;
+    final previousPoints = points;
     final garden = await ApiService.completeWellnessTask(
       exerciseId: exerciseId,
       source: 'daily',
       feedback: feedback,
     );
-    if (garden == null) return false;
+    if (version != _scopeVersion ||
+        garden == null ||
+        isCompletedToday(task.id)) {
+      return false;
+    }
 
-    final today = _dateKey(DateTime.now());
-    final isFirstTaskToday = !records.any((record) => record.dateKey == today);
-    final earnedPoints = task.points + (isFirstTaskToday ? 5 : 0);
+    final today = _todayKey;
+    _gardenRevision++;
+    _gardenRequest = null;
+    _applyGarden(garden);
+    if (!garden.keys.toSet().containsAll({
+      'points',
+      'level',
+      'level_size',
+      'points_in_level',
+      'streak',
+    })) {
+      final current = await ApiService.getWellnessGarden();
+      if (version != _scopeVersion) return false;
+      if (current != null) _applyGarden({...current, ...garden});
+    }
+    // 表 3.17：只標示後端確認的單項增量，不將跨裝置補同步的總差額當成單項獎勵。
+    final delta = points - previousPoints;
+    final earnedPoints = delta == 10 || delta == 15 ? delta : 0;
+    records.removeWhere((r) => r.taskId == task.id && r.dateKey == today);
     records.insert(
       0,
       WellnessRecord(
@@ -348,10 +455,10 @@ class WellnessController extends ChangeNotifier {
         points: earnedPoints,
       ),
     );
-    _applyGarden(garden);
     activeTaskId = null;
     latestFeedback = feedback;
     await _persist();
+    if (version != _scopeVersion) return false;
     notifyListeners();
     return true;
   }
@@ -374,32 +481,30 @@ class WellnessController extends ChangeNotifier {
     }
   }
 
-  /// 產生本機日期鍵值，用於彙整每日任務完成紀錄。
-  String _dateKey(DateTime date) =>
-      '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
-
-  /// 從今天往前計算連續有完成任務的日數。
-  void _recalculateStreak() {
-    final completedDays = records.map((record) => record.dateKey).toSet();
-    var cursor = DateTime.now();
-    var count = 0;
-    while (completedDays.contains(_dateKey(cursor))) {
-      count++;
-      cursor = cursor.subtract(const Duration(days: 1));
-    }
-    streak = count;
+  /// 產生台灣日期鍵值，用於彙整每日任務完成紀錄。
+  String get _todayKey {
+    final date = DateTime.now().toUtc().add(const Duration(hours: 8));
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
   }
 
-  /// 將控制器狀態儲存在目前帳號專屬的偏好設定命名空間。
   Future<void> _persist() async {
+    final version = _scopeVersion;
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_key('points'), points);
-    await prefs.setInt(_key('streak'), streak);
-    await prefs.setString(_key('activeTaskId'), activeTaskId ?? '');
-    await prefs.setString(_key('latestFeedback'), latestFeedback ?? '');
-    await prefs.setString(
-      _key('records'),
-      jsonEncode(records.map((record) => record.toJson()).toList()),
-    );
+    if (version != _scopeVersion) return;
+    // 在同一個同步區段取出帳號鍵值與要寫入的資料。
+    await Future.wait([
+      prefs.setString(_key('activeTaskId'), activeTaskId ?? ''),
+      prefs.setString(_key('latestFeedback'), latestFeedback ?? ''),
+      prefs.setInt(_key('points'), points),
+      prefs.setInt(_key('streak'), streak),
+      if (level != null) prefs.setInt(_key('level'), level!),
+      if (pointsInLevel != null)
+        prefs.setInt(_key('points_in_level'), pointsInLevel!),
+      if (levelSize != null) prefs.setInt(_key('level_size'), levelSize!),
+      prefs.setString(
+        _key('records'),
+        jsonEncode(records.map((record) => record.toJson()).toList()),
+      ),
+    ]);
   }
 }

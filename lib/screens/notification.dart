@@ -21,20 +21,16 @@ class NotificationPage extends StatefulWidget {
 class _NotificationPageState extends State<NotificationPage> {
   String _selectedFilter = '提醒';
   static const _filterOptions = ['提醒', '周報'];
-  static const _weeklyHistoryEnabled = bool.fromEnvironment(
-    'WEEKLY_HISTORY_KIND_ENABLED',
-  );
   Future<List<Map<String, dynamic>>>? _weeklyReports;
 
-  bool get _usesWeeklyHistory =>
-      _weeklyHistoryEnabled && _selectedFilter == '周報';
+  bool get _usesWeeklyHistory => _selectedFilter == '周報';
 
   Future<void> _refresh() async {
     if (!_usesWeeklyHistory) {
       await widget.controller.refreshFromServer();
       return;
     }
-    final reports = widget.controller.loadWeeklyReports();
+    final reports = widget.controller.getRecentWeeklyReports();
     setState(() => _weeklyReports = reports);
     await reports;
   }
@@ -45,28 +41,7 @@ class _NotificationPageState extends State<NotificationPage> {
     if (_selectedFilter == '周報') {
       return kind == 'weekly';
     }
-    if (kind == 'weekly') return false;
-    if (kind == 'posture' || kind == 'auto_checkout') return true;
-
-    final color = item['color'] as Color;
-    final category = _categoryFromColor(color);
-    if (_selectedFilter == '提醒') {
-      return category == '警示' || category == '提醒';
-    }
-    return false;
-  }
-
-  String _categoryFromColor(Color color) {
-    // 大致根據顏色判定警示或提醒：
-    // 紅/橘 -> 警示，紫/藍 -> 提醒，其他 -> 其它
-    final value = color.toARGB32();
-    if (value == 0xFFDC2626 || value == 0xFFEA580C || value == 0xFFC2410C) {
-      return '警示';
-    }
-    if (value == 0xFF7C3AED || value == 0xFF2563EB || value == 0xFF0EA5E9) {
-      return '提醒';
-    }
-    return '其它';
+    return kind != 'weekly';
   }
 
   /// 依通知提及的姿勢選取合適圖示。
@@ -163,7 +138,15 @@ class _NotificationPageState extends State<NotificationPage> {
                           await _refresh();
                           if (context.mounted) {
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text("已從後端重新同步通知")),
+                              SnackBar(
+                                content: Text(
+                                  (_usesWeeklyHistory
+                                          ? widget.controller.weeklyError
+                                          : widget.controller.notificationError)
+                                      ? '同步失敗，請稍後重試'
+                                      : '已從後端重新同步通知',
+                                ),
+                              ),
                             );
                           }
                         },
@@ -195,7 +178,7 @@ class _NotificationPageState extends State<NotificationPage> {
                           _selectedFilter = filter;
                           if (_usesWeeklyHistory) {
                             _weeklyReports = widget.controller
-                                .loadWeeklyReports();
+                                .getRecentWeeklyReports();
                           }
                         }),
                         avatar: Icon(
@@ -225,7 +208,11 @@ class _NotificationPageState extends State<NotificationPage> {
                       _usesWeeklyHistory &&
                           weekly.connectionState == ConnectionState.waiting
                       ? const CircularProgressIndicator()
-                      : const Text('尚無週報'),
+                      : Text(
+                          widget.controller.weeklyError
+                              ? '週報查詢失敗，請下拉重試'
+                              : '尚無週報',
+                        ),
                 ),
 
               ...notifications.map((item) {
@@ -313,9 +300,9 @@ class _NotificationPageState extends State<NotificationPage> {
     );
   }
 
-  /// 回傳本機日期鍵值，用於計算今日健康介入任務。
+  /// 回傳台灣日期鍵值，用於計算今日健康介入任務。
   String _todayKey() {
-    final now = DateTime.now();
+    final now = DateTime.now().toUtc().add(const Duration(hours: 8));
     return '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
   }
 

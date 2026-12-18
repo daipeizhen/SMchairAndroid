@@ -243,6 +243,8 @@ void main() {
       await tester.tap(adviceTab);
       await tester.pumpAndSettle();
       await tester.ensureVisible(requestButton);
+      // 同一幀快速連按也只能送出一個工作。
+      await tester.tap(requestButton);
       await tester.tap(requestButton);
       await tester.pump();
       expect(submittedJobs, 1);

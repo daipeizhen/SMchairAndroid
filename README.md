@@ -1,137 +1,114 @@
-# Smart Chair Android
+# 智慧辦公椅 Smart Chair Android
 
-Smart Chair 是以 Flutter 和 Dart 開發的智慧座椅應用程式，主要提供 Android 使用者即時坐姿監測、AI 伸展建議與健康任務追蹤。應用程式透過 REST API 與後端同步座椅、帳號及健康花園資料。
+Flutter Android 用戶端透過 REST API 取得座椅、坐姿與健康任務資料。登入時選擇座椅，在健康總覽查看即時姿勢、電量、就座時間、提醒次數和分布圖。底部導覽可切換 AI 建議、健康花園與通知，右上角設定可管理個人資料、頭像、密碼、座椅及校準。
 
-## 功能
+## 開發與啟動
 
-- **健康總覽**：顯示即時姿勢、姿勢分數、風險、座椅電量、就座時間、提醒次數與健康花園進度，並呈現最近姿勢紀錄分布；不提供今日報表頁。
-- **座椅管理**：登入後選擇線上座椅、入座、查看連線狀態與電量，並可手動更新或校準。
-- **AI 物理治療師**：依目前姿勢取得文字建議與伸展建議，最多顯示 3 個推薦影片。
-- **健康花園**：接受並完成每日任務、回報身體感受，追蹤能量、連續天數與完成紀錄。
-- **通知**：查看姿勢提醒、週報與健康介入通知。
-- **帳號與設定**：登入、註冊、忘記密碼、更新個人資料、上傳頭像、更換座椅及刪除帳號。登入後可從右上角齒輪開啟設定，登出按鈕位於旁邊。
-
-## 技術
-
-- Flutter；Dart SDK 版本需求為 `^3.11.1`。
-- `http`：REST API 呼叫。
-- `shared_preferences`：登入狀態、座椅選擇與健康花園資料的本機保存。
-- `fl_chart`：姿勢紀錄分布圖。
-- `file_picker`：選取個人頭像。
-- `url_launcher`：開啟推薦伸展影片。
-
-## 開發環境
-
-- Flutter SDK 與符合 `pubspec.yaml` SDK 限制的 Dart SDK。
-- Android SDK、Android Emulator，以及已建立的 Android Virtual Device（AVD）。
-- Windows PowerShell、VS Code 或 Android Studio。
-
-## 快速開始
-
-請在專案根目錄執行以下指令，安裝 `pubspec.yaml` 所列的套件：
+本機驗證環境為 Windows、Flutter 3.41.4 stable、Dart 3.11.1、Android SDK 36.1.0 和 JDK 21。Dart 版本限制見 [pubspec.yaml](pubspec.yaml)。先在 Android Studio 安裝 SDK、Platform Tools 和 Emulator，於專案根目錄執行下列 PowerShell 指令。
 
 ```powershell
-# 在專案根目錄還原 Flutter 套件依賴。
+flutter --version
+flutter doctor -v
 flutter pub get
+flutter devices
 ```
 
-### 啟動 Android 模擬器與 App
+### 模擬器
 
-專案提供 `scripts/start_android.ps1`，會檢查 Android SDK/ADB、啟動指定 AVD、等待模擬器開機，再執行 Flutter App。以下指令與根目錄的 `開啟Android指令.txt` 相同：
+確認 Device Manager 已建立對應 AVD。可用 `flutter emulators` 核對名稱。以下使用專案的 [啟動腳本](scripts/start_android.ps1)，若已有其他模擬器請調整裝置編號。
 
 ```powershell
-# 從專案根目錄以 Bypass 執行；啟動指定 AVD、等待模擬器開機，再執行 App。
-powershell -ExecutionPolicy Bypass -File scripts\start_android.ps1 -AvdName "Medium_Phone_API_36.1" -DeviceId "emulator-5554" -ApiBaseUrl "https://sandbar-badass-subfloor.ngrok-free.dev/api"
+powershell -ExecutionPolicy Bypass -File scripts/start_android.ps1 -AvdName Medium_Phone_API_36.1 -DeviceId emulator-5554 -ApiBaseUrl https://sandbar-badass-subfloor.ngrok-free.dev/api
 ```
 
-也可以指定 AVD、ADB 裝置 ID 與後端網址。請將範例網址替換成目前可連線的後端：
+腳本會優先使用 `ANDROID_SDK_ROOT`，其次是 `ANDROID_HOME`，兩者皆未設定時使用 `%LOCALAPPDATA%\Android\sdk`。若使用預設 AVD、裝置和 API，也可直接執行下列指令。
 
 ```powershell
-# 自訂模擬器、裝置與 API 網址；網址可包含 /api。
-powershell -ExecutionPolicy Bypass -File scripts\start_android.ps1 -AvdName "Medium_Phone_API_36.1" -DeviceId "emulator-5554" -ApiBaseUrl "https://api.example.com/api"
+powershell -ExecutionPolicy Bypass -File scripts/start_android.ps1
 ```
 
-腳本的預設 API 網址目前指向開發用 ngrok 網址，可能會失效；正式或日常開發時，請傳入自己的後端網址。`-NoDds` 可在 Dart Development Service 連線異常時停用 DDS。
+腳本會等待 Android 開機及套件管理服務連續兩次就緒，核對 AVD 名稱後才執行 `flutter run`。每輪最多等待約 180 秒。若 Flutter 回傳失敗且裝置仍離線或消失，腳本會再試一次。成功啟動後按 `r` 熱重載、`d` 保留 App 並離開偵錯，或按 `q` 結束執行。
 
-### 建置 Android APK
+### 啟動問題排查
 
-以下指令會產生 Debug APK。第二個指令示範在單次建置中覆寫 API 網址；請替換範例網域：
+| 現象 | 處理方式 |
+| --- | --- |
+| 已顯示 Built，隨後出現 `error: closed` 或 `device offline` | 先看下方 ADB 清單。開機初期可能暫時離線，等候腳本重試。若持續離線，在 Device Manager 對該 AVD 執行 Cold Boot，再重新啟動腳本。 |
+| 裝置名稱不符 | 用 `flutter emulators` 查 AVD 名稱，搭配 `flutter devices` 確認連線編號。若 5554 已被占用，改用正確的 `-DeviceId`。 |
+| API 網址格式錯誤 | PowerShell 直接使用 `https://`，冒號前和網址尾端都不要加反斜線。 |
+| 服務協定連線失敗 | 確認裝置已在線後，可在啟動指令末尾加 `-NoDds`。這個選項只停用 Dart Development Service。 |
+| 簽章不同或版本碼較低 | 先核對已安裝版本和簽章。請勿直接清除模擬器資料或解除安裝，以免遺失資料。 |
 
 ```powershell
-# 使用 ApiService 內的預設 API 網址建置 Debug APK。
-flutter build apk --debug
-
-# 為本次建置指定後端 API 網址。
-flutter build apk --debug '--dart-define=API_BASE_URL=https://api.example.com/api'
+$sdk = if ($env:ANDROID_SDK_ROOT) { $env:ANDROID_SDK_ROOT } elseif ($env:ANDROID_HOME) { $env:ANDROID_HOME } else { "$env:LOCALAPPDATA\Android\sdk" }
+$adb = Join-Path $sdk 'platform-tools\adb.exe'
+& $adb devices -l
+& $adb -s emulator-5554 shell getprop sys.boot_completed
+& $adb -s emulator-5554 shell pm path android
 ```
 
-APK 預設輸出至 `build/app/outputs/flutter-apk/app-debug.apk`。`API_BASE_URL` 可設定為主機根網址或以 `/api` 結尾的網址；應用程式會處理 API 前綴，避免重複加入 `/api`。
+正常情況下，清單中的狀態為 `device`，開機旗標為 `1`，最後一行會回傳以 `package:` 開頭的路徑。若使用其他裝置編號，請一併替換這兩行指令的目標。
 
-## API 整合
+### 實體手機
 
-API 網址由 `lib/services/api_service.dart` 管理，呼叫需登入的端點時會附上登入 Token。App 目前整合的主要端點如下：
-
-- **帳號與個人資料**：`/api/users/exists`、`/api/login`、`/api/register`、`/api/me`、`/api/me/update`、`/api/me/avatar/upload`、`/api/me/delete`。
-- **密碼管理**：`/api/auth/forgot-password/request`、`/api/auth/forgot-password/verify`、`/api/auth/change-password`。
-- **座椅與姿勢**：`/api/chairs`、`/api/chair/status`、`/api/chair/checkin`、`/api/chair/calibration`、`/api/chair/checkout`、`/api/posture/history`。
-- **AI 建議與通知**：`/api/agent/jobs`、`/api/agent/jobs/{job_id}`、`/api/agent/stretch-plan`、`/api/notification/history`。
-- **健康花園**：`/api/wellness/garden`、`/api/wellness/complete`、`/api/wellness/history`。
-
-AI 建議採非同步工作流程：`POST /api/agent/jobs` 建立工作並回傳 `job_id`，App 接著查詢 `/api/agent/jobs/{job_id}`，直到工作完成或失敗。完成回應可包含文字建議和推薦伸展；以下為 JSONC 範例，註解用來說明欄位：
-
-```jsonc
-{
-  // 工作完成後的狀態；App 會依此判斷是否呈現結果。
-  "status": "done",
-  // 後端提供的姿勢代碼。
-  "posture": "left",
-  // 對應姿勢代碼的使用者顯示文字。
-  "posture_display": "身體左傾",
-  // AI 產生的文字建議。
-  "advice": "放鬆肩膀，進行溫和的側身伸展。",
-  // 推薦伸展清單；App 最多顯示 3 項。
-  "recommended_exercises": [
-    {
-      // 伸展項目名稱；App 也支援 title 欄位。
-      "name": "坐姿側身伸展",
-      // 推薦影片網址；未提供時仍可顯示伸展項目。
-      "youtube_url": "https://www.youtube.com/watch?v=example"
-    }
-  ]
-}
-```
-
-## 專案結構
-
-- `lib/main.dart`：應用程式入口與主題設定。
-- `lib/screens/`：登入、健康總覽、AI 建議、健康花園、通知及設定頁面。
-- `lib/services/api_service.dart`：REST API、登入狀態、座椅及使用者資料服務。
-- `lib/state/chair_sync_controller.dart`：同步姿勢、座椅狀態、電量與通知。
-- `lib/state/wellness_controller.dart`、`lib/models/wellness_models.dart`：健康任務、完成紀錄與花園進度。
-- `test/widget_test.dart`、`test/wellness_controller_test.dart`：Widget 與健康任務邏輯測試。
-- `scripts/start_android.ps1`：啟動 Android 模擬器並執行 App 的 PowerShell 腳本。
-- `開啟Android指令.txt`：提供專案目前使用的 Android 啟動指令。
-
-主要資料流程為：座椅與姿勢同步至控制器，健康總覽與 AI 頁呈現狀態；使用者接受並完成伸展任務後，健康花園保存進度，通知與設定頁則呈現各自的紀錄與帳號功能。
-
-## 品質檢查
-
-請在專案根目錄執行以下指令，分別檢查 Dart 靜態問題並執行測試：
+開啟開發人員選項與 USB 偵錯，連接手機並在手機上允許電腦偵錯。從 `flutter devices` 取得裝置 ID，再執行下列指令。
 
 ```powershell
-# 檢查 Dart 與 Flutter 靜態分析問題。
+$device = Read-Host 'Android 裝置 ID'
+flutter run -d $device --dart-define=API_BASE_URL=https://sandbar-badass-subfloor.ngrok-free.dev
+```
+
+API 網址可包含結尾的 `/api`。更換後端時須重新啟動或建置，並確認手機能連到該網址。
+
+## 資料與操作
+
+- **即時監測**　進入同步流程立即查詢，預設每 5 秒更新座椅、歷史與通知，每 45 秒更新當日統計。座椅支援 normal、left、right、forward、recline、sedentary、empty。離線時清除即時姿勢，線上缺少姿勢時等待下次同步。切換座椅會使前一次輪詢失效。
+- **每日姿勢評分**　後端按台灣日期統計。將 `postures` 中 normal 的 `minutes` 加總，除以 `sitting_minutes` 再乘 100，四捨五入並限制於 0 至 100 分。有效就坐但沒有 normal 得 0 分。分母無效、缺資料或查詢失敗顯示「尚無資料」。離線或暫時離座仍可查看當天的統計。
+- **風險等級**　80 至 100 分為低風險，60 至 79 分為中風險，0 至 59 分為高風險。健康總覽與 AI 頁面共用同一分級。此為專題自訂指標，不代表醫療診斷。
+- **分布圖**　排除離座，依當日比例顯示，分鐘為零時用比例與就坐時間換算秒數。缺少可用比例與時長時顯示最近姿勢紀錄的次數分布。Android 沿用總覽圖表，沒有獨立的今日報表頁。
+- **通知**　今日提醒按裝置日期計算最近 50 筆通知，排除週報及重複紀錄。週報去重後不足三份會補查最近 200 筆，最多顯示三份。查詢失敗保留上次結果。通知或 MQTT 指令送出紀錄無法證明實體馬達已震動。
+- **AI 個人化建議**　登入並取得有效姿勢後，輸入需求，例如調整提醒設定。送出工作後以工作 ID 輪詢，查詢重試沿用原工作。依後端回覆顯示建議、參考資料、拒答或設定結果。有推薦動作時可開啟教學影片。取得建議後更新花園任務，新請求失敗時還原先前建議。
+- **健康養成花園**　每個動作每日首次完成加 10 點，當天第一個動作再加 5 點，每 100 點升一級。完成後優先讀取回應的 `garden`，缺欄位再查花園。點數、等級、級內進度與連續天數由後端決定。同一帳號同時更新花園時共用查詢，切換帳號後忽略舊回應。任務及完成紀錄依帳號快取，內建備用動作無法取得本機獎勵。
+
+## API 對照
+
+下表使用共同前綴 `/api`，實作見 [ApiService](lib/services/api_service.dart)。
+
+| 用途 | 方法與路徑 |
+| --- | --- |
+| 帳號 | GET `/users/exists?username=…`、POST `/login`、POST `/register` |
+| 密碼 | POST `/auth/forgot-password/request`、POST `/auth/forgot-password/verify`、POST `/auth/change-password` |
+| 個人資料 | GET `/me`、PATCH `/me/update`、POST `/me/avatar/upload`、POST `/me/delete` |
+| 座椅 | GET `/chairs`、GET `/chair/status?device_id=…`、POST `/chair/checkin`、POST `/chair/checkout` |
+| 校準 | POST、GET `/chair/calibration` |
+| 坐姿 | GET `/posture/today`、GET `/posture/history?limit=100` |
+| 通知 | GET `/notification/history?limit=50`、GET `/notification/history?kind=weekly&limit=3`，補查使用 `limit=200` |
+| AI | POST `/agent/jobs`、GET `/agent/jobs/{jobId}`、GET `/agent/stretch-plan` |
+| 花園 | GET `/wellness/garden`、POST `/wellness/complete`、GET `/wellness/history?days=30` |
+
+## 專案結構與驗證
+
+[程式入口](lib/main.dart) 建立共用控制器。[畫面](lib/screens/) 負責互動與呈現，[狀態管理](lib/state/) 協調同步和快取，[資料模型](lib/models/) 定義任務與紀錄，[服務層](lib/services/) 處理 API。[Android 專案](android/) 保存平台與簽署配置，[資源](assets/) 包含字型，[測試](test/) 使用模擬回應驗證主要流程。
+
+```powershell
 flutter analyze
-
-# 執行專案中的 Widget 與控制器測試。
 flutter test
+git diff --check
+git status --short
 ```
 
-## 相關文件
+## 正式 APK 與下載
 
-- [後端整合說明](BACKEND_INTEGRATION.md)
-- [後端診斷記錄](BACKEND_DIAGNOSIS.md)
-- [AI 健康介入研究設計](AI_HEALTH_INTERVENTION_RESEARCH.md)
+本機建置需要原有的 `android/key.properties`、正式 Keystore 和正確的簽署參數。缺少任何一項時先停止建置，勿提交金鑰或密碼。
 
-## 授權
+```powershell
+flutter build apk --release --dart-define=API_BASE_URL=https://sandbar-badass-subfloor.ngrok-free.dev
+```
 
-目前尚未指定授權條款。
+輸出為 `build/app/outputs/flutter-apk/app-release.apk`。本機預設沿用 pubspec 版本。[GitHub Actions](.github/workflows/android-build.yml) 在推送到 `zhen` 或手動執行時還原正式金鑰，以 `1.1.執行編號` 和 `100000 + 執行編號` 覆寫版本，驗證簽署憑證、保存 APK 並建立或更新 GitHub Release。推送前先在本機跑完分析與測試。
+
+從 [最新 Android Release](https://github.com/daipeizhen/SMchairAndroid/releases/latest) 的 Assets 下載 `app-release.apk`，開啟後依手機提示允許該來源安裝。安裝完成可關閉該權限。若已安裝較高版本碼，請使用版本碼更新且簽章相同的發行檔，避免移除既有資料。
+
+## 展示前確認
+
+確認 ngrok、後端、AI 服務及座椅在線。以展示帳號確認入座、坐正校準、離座再連線、切椅、任務完成後重新登入、提醒與不同週報。實測 AI 拒答、自然語言調整提醒與影片連結。手機網路、座椅感測與實體震動需要現場驗證。當日提醒若超過查詢上限，畫面僅統計已取得的紀錄。

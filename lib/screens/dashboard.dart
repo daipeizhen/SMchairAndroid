@@ -39,12 +39,8 @@ class _DashboardPageState extends State<DashboardPage> {
 
   String _postureDisplay = '無人就坐';
   String _postureCode = '';
-  int _score = 0;
-  String _risk = '尚無資料';
-  Color _color = const Color(0xFF64748B);
 
-  /// 計算共用座椅控制器目前載入的提醒數量。
-  int get _todayReminderCount => widget.controller.notifications.length;
+  Color _color = const Color(0xFF64748B);
 
   /// 將座椅使用時長格式化為精簡的時、分、秒文字。
   String get _pageElapsedText {
@@ -113,35 +109,36 @@ class _DashboardPageState extends State<DashboardPage> {
     if (!widget.isLoggedIn) return;
 
     try {
+      final identity = widget.controller.identity;
       final chairId = await ApiService.getSavedChairId();
+      if (!mounted || identity != widget.controller.identity) return;
       if (chairId == null || chairId.isEmpty) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(const SnackBar(content: Text('請先到設定選擇椅子，再開始坐姿監測。')));
-        }
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('請先到設定選擇椅子，再開始坐姿監測。')));
         return;
       }
       final checkin = await ApiService.chairCheckin(deviceId: chairId);
-      if (!mounted || !checkin.success) {
-        if (mounted) {
-          ScaffoldMessenger.of(
-            context,
-          ).showSnackBar(SnackBar(content: Text(checkin.message)));
-        }
+      if (!mounted || identity != widget.controller.identity) return;
+      if (!checkin.success) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(checkin.message)));
         return;
       }
+      // 首頁已啟動定時輪詢，入座後只需更新一次最新狀態。
       widget.controller.startSession();
-      widget.controller.startAutoSync();
       await _fetch();
-      if (!mounted || checkin.calibrated) return;
+      if (!mounted ||
+          identity != widget.controller.identity ||
+          checkin.calibrated) {
+        return;
+      }
       final openSettings = await showDialog<bool>(
         context: context,
         builder: (dialogContext) => AlertDialog(
           title: const Text('需要校準坐姿'),
-          content: const Text(
-            '請前往個人設定的座椅設定進行校準。校準時請坐正並保持不動約 5 秒。',
-          ),
+          content: const Text('請前往個人設定的座椅設定進行校準。校準時請坐正並保持不動約 5 秒。'),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogContext, false),
@@ -170,10 +167,6 @@ class _DashboardPageState extends State<DashboardPage> {
           ? widget.controller.postureLabel
           : '無人就坐';
       _postureCode = widget.controller.postureCode;
-      _score = widget.controller.postureScore;
-      _risk = widget.controller.postureCode.isNotEmpty
-          ? ApiService.toRisk(widget.controller.postureCode)
-          : '尚無資料';
       // 不在同步時自動顯示 AI 建議；改為按鈕按下時才載入/顯示
       _color = widget.controller.postureCode.isNotEmpty
           ? ApiService.postureColor(widget.controller.postureCode)
@@ -249,7 +242,6 @@ class _DashboardPageState extends State<DashboardPage> {
   /// 顯示即時姿勢數據、近期歷史紀錄與座椅操作。
   @override
   Widget build(BuildContext context) {
-    final hasData = _postureCode.isNotEmpty;
     final isGood = _postureCode == 'normal';
 
     return SingleChildScrollView(
@@ -430,19 +422,19 @@ class _DashboardPageState extends State<DashboardPage> {
               final cards = [
                 _InfoCard(
                   title: '姿勢評分',
-                  value: hasData ? '$_score 分' : '尚無資料',
+                  value: widget.controller.postureScoreText,
                   icon: Icons.speed_rounded,
                   accent: _color,
                 ),
                 _InfoCard(
                   title: '風險等級',
-                  value: _risk,
+                  value: widget.controller.dailyRisk,
                   icon: Icons.warning_amber_rounded,
                   accent: _color,
                 ),
                 _InfoCard(
                   title: '今日提醒',
-                  value: '$_todayReminderCount 次',
+                  value: widget.controller.todayReminderText,
                   icon: Icons.notifications_active_rounded,
                   accent: const Color(0xFF7C3AED),
                 ),
@@ -479,15 +471,29 @@ class _DashboardPageState extends State<DashboardPage> {
 
   /// 彙整總覽畫面顯示的近期姿勢紀錄。
   Widget _buildReportSnapshot() {
-    final history = widget.controller.postureHistory;
-    final total = history.length;
-    final postureCounts = <String, int>{};
+    final postureCounts = <String, double>{};
     final postureLabels = <String, String>{};
-    for (final item in history) {
-      final code = item['code']?.toString() ?? item['label']?.toString() ?? '';
-      final label = item['label']?.toString() ?? ApiService.toDisplayName(code);
-      postureCounts[code] = (postureCounts[code] ?? 0) + 1;
-      postureLabels[code] = label;
+    final details = <String, String>{};
+    for (final item in widget.controller.todayPostures) {
+      final code = item['posture'] as String;
+      final ratio = item['ratio'] as double;
+      postureCounts[code] = (postureCounts[code] ?? 0) + ratio;
+      postureLabels[code] =
+          item['posture_display']?.toString() ?? ApiService.toDisplayName(code);
+      details[code] = ChairSyncController.durationText(
+        item,
+        widget.controller.sittingMinutes,
+      );
+    }
+    // 今日統計尚未取得時，沿用 Android 最近紀錄的次數分布。
+    if (postureCounts.isEmpty) {
+      for (final item in widget.controller.postureHistory) {
+        final code = item['code']?.toString() ?? '';
+        if (code == 'empty' || ApiService.toPostureCode(code) != code) continue;
+        postureCounts[code] = (postureCounts[code] ?? 0) + 1;
+        postureLabels[code] =
+            item['label']?.toString() ?? ApiService.toDisplayName(code);
+      }
     }
 
     return Container(
@@ -509,7 +515,7 @@ class _DashboardPageState extends State<DashboardPage> {
             ),
           ),
           const SizedBox(height: 8),
-          _buildPosturePieChart(postureCounts, postureLabels, total),
+          _buildPosturePieChart(postureCounts, postureLabels, details),
         ],
       ),
     );
@@ -517,10 +523,11 @@ class _DashboardPageState extends State<DashboardPage> {
 
   /// 建立姿勢分布圖表與可調整版面的圖例。
   Widget _buildPosturePieChart(
-    Map<String, int> postureCounts,
+    Map<String, double> postureCounts,
     Map<String, String> postureLabels,
-    int total,
+    Map<String, String> details,
   ) {
+    final total = postureCounts.values.fold<double>(0, (a, b) => a + b);
     if (total == 0) {
       return Container(
         height: 180,
@@ -611,7 +618,7 @@ class _DashboardPageState extends State<DashboardPage> {
                         crossAxisAlignment: CrossAxisAlignment.end,
                         children: [
                           Text(
-                            '${entry.value} 次',
+                            details[entry.key] ?? '${entry.value.toInt()} 次',
                             style: const TextStyle(
                               fontSize: 13,
                               fontWeight: FontWeight.w900,
@@ -728,7 +735,7 @@ class _DashboardPageState extends State<DashboardPage> {
                 child: _OverviewTile(
                   icon: Icons.local_florist_rounded,
                   title: '健康花園',
-                  value: 'Lv.${wellness.level} · ${wellness.points} 能量',
+                  value: 'Lv.${wellness.level ?? '—'} · ${wellness.points} 能量',
                   color: const Color(0xFF16A34A),
                   onTap: widget.onOpenGarden,
                 ),
@@ -787,7 +794,7 @@ class _DashboardPageState extends State<DashboardPage> {
       title: '歷史報表',
       child: Column(
         children: history.map((item) {
-          final score = item['score'] as int? ?? 0;
+          final score = item['score'];
           final label = item['label']?.toString() ?? '未知姿勢';
           final time = item['time'] is DateTime
               ? _formatHistoryTime(item['time'] as DateTime)
@@ -822,7 +829,9 @@ class _DashboardPageState extends State<DashboardPage> {
                   ),
                 ),
                 Text(
-                  '$score 分',
+                  score is num && score.isFinite && score >= 0 && score <= 100
+                      ? '$score 分'
+                      : '尚無資料',
                   style: TextStyle(
                     color: good
                         ? const Color(0xFF16A34A)

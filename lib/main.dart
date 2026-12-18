@@ -31,6 +31,7 @@ class _SmartChairAppState extends State<SmartChairApp> {
   void initState() {
     super.initState();
     // 整個應用程式生命週期共用這兩個控制器實例。
+    // 由根元件持有控制器，Android 切換分頁時保留同步狀態。
     chairSyncController = ChairSyncController();
     wellnessController = WellnessController();
   }
